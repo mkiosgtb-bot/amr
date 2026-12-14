@@ -2190,6 +2190,10 @@ function setTreasuryFilter(filterKey, btn) {
     renderTreasuryTableOnly();
 }
 
+
+
+
+
 function renderTreasuryTableOnly() {
     const tbody = document.getElementById('treasuryBody');
     if (!tbody) return;
@@ -2256,4 +2260,328 @@ openTab = function(tabId, btn) {
     if (nav) nav.classList.remove('mobile-open');
     if (menuBtn) menuBtn.classList.remove('active');
 };
+
+
+
+// --- تفعيل خصم الفاتورة الإجمالي (نقدي ج.م + نسبة %) في المشتريات والمبيعات والمرتجعات ---
+function getInvoiceDiscountDetails(mode) {
+    const items = carts[mode] || [];
+    const itemsSubtotal = items.reduce((s, it) => s + (parseFloat(it.netTotal) || 0), 0);
+    const itemsLineDiscount = items.reduce((s, it) => s + (parseFloat(it.discount) || 0), 0);
+
+    const cashEl = document.getElementById(`${mode}InvDiscCash`);
+    const pctEl = document.getElementById(`${mode}InvDiscPct`);
+
+    const invDiscCash = cashEl ? (parseFloat(cashEl.value) || 0) : 0;
+    const invDiscPct = pctEl ? (parseFloat(pctEl.value) || 0) : 0;
+    const invDiscPctValue = itemsSubtotal * (invDiscPct / 100);
+
+    const totalExtraDiscount = invDiscCash + invDiscPctValue;
+    const finalNetTotal = Math.max(0, itemsSubtotal - totalExtraDiscount);
+
+    return {
+        itemsSubtotal,
+        itemsLineDiscount,
+        invDiscCash,
+        invDiscPct,
+        invDiscPctValue,
+        totalDiscount: itemsLineDiscount + totalExtraDiscount,
+        finalNetTotal
+    };
+}
+
+function handleInvoiceDiscountChange(mode) {
+    syncAutoPaidAmount(mode);
+    saveOpenHeaders();
+    if ((carts[mode] || []).length > 0) {
+        syncCurrentInvoiceToSystem(mode);
+    } else {
+        updateFooterTotals();
+    }
+}
+
+syncAutoPaidAmount = function(mode) {
+    const methodEl = document.getElementById(`${mode}Payment`);
+    const paidEl = document.getElementById(`${mode}Paid`);
+    if (!methodEl || !paidEl) return;
+
+    const method = methodEl.value;
+    const { finalNetTotal } = getInvoiceDiscountDetails(mode);
+
+    if (method === 'credit') {
+        paidEl.value = '';
+    } else {
+        paidEl.value = finalNetTotal > 0 ? finalNetTotal.toFixed(2) : '';
+    }
+};
+
+updateFooterTotals = function() {
+    const mode = tabToMode[currentTab];
+    if (!mode) return;
+    const items = carts[mode] || [];
+    const { totalDiscount, finalNetTotal } = getInvoiceDiscountDetails(mode);
+
+    document.getElementById('footerCount').innerText = items.length;
+    document.getElementById('footerDiscount').innerText = totalDiscount.toFixed(2);
+    document.getElementById('footerTotal').innerText = finalNetTotal.toFixed(2);
+};
+
+const _prevSaveDraftForCurrentPage = saveDraftForCurrentPage;
+saveDraftForCurrentPage = function(mode) {
+    _prevSaveDraftForCurrentPage(mode);
+    const pageNum = activePageNum[mode];
+    if (!pageNum) return;
+    const draftKey = `erp_draft_${mode}_${pageNum}`;
+    try {
+        const d = JSON.parse(localStorage.getItem(draftKey)) || {};
+        d.invDiscCash = document.getElementById(`${mode}InvDiscCash`) ? document.getElementById(`${mode}InvDiscCash`).value : '0';
+        d.invDiscPct = document.getElementById(`${mode}InvDiscPct`) ? document.getElementById(`${mode}InvDiscPct`).value : '0';
+        localStorage.setItem(draftKey, JSON.stringify(d));
+    } catch (e) {}
+};
+
+const _prevLoadPageToCart = loadPageToCart;
+loadPageToCart = function(mode) {
+    const ledgerInput = document.getElementById(`${mode}Ledger`);
+    const newPageNum = ledgerInput ? ledgerInput.value.trim() : '1';
+    const invType = modeToTypeMap[mode];
+    const savedInv = invoices.find(inv => inv.type === invType && String(inv.ledger).trim() === newPageNum);
+    const savedDraft = JSON.parse(localStorage.getItem(`erp_draft_${mode}_${newPageNum}`));
+
+    const cashEl = document.getElementById(`${mode}InvDiscCash`);
+    const pctEl = document.getElementById(`${mode}InvDiscPct`);
+
+    if (savedInv) {
+        if (cashEl) cashEl.value = savedInv.invDiscCash || 0;
+        if (pctEl) pctEl.value = savedInv.invDiscPct || 0;
+    } else if (savedDraft) {
+        if (cashEl) cashEl.value = savedDraft.invDiscCash || 0;
+        if (pctEl) pctEl.value = savedDraft.invDiscPct || 0;
+    } else {
+        if (cashEl) cashEl.value = 0;
+        if (pctEl) pctEl.value = 0;
+    }
+
+    _prevLoadPageToCart(mode);
+};
+
+const _prevStartNewPage = startNewPage;
+startNewPage = function(mode) {
+    if (document.getElementById(`${mode}InvDiscCash`)) document.getElementById(`${mode}InvDiscCash`).value = '0';
+    if (document.getElementById(`${mode}InvDiscPct`)) document.getElementById(`${mode}InvDiscPct`).value = '0';
+    _prevStartNewPage(mode);
+};
+syncCurrentInvoiceToSystem = function(mode) {
+    const invType = modeToTypeMap[mode];
+    const ledger = document.getElementById(`${mode}Ledger`).value.trim() || '1';
+    const items = carts[mode] || [];
+
+    const existingIdx = invoices.findIndex(inv => inv.type === invType && String(inv.ledger).trim() === ledger);
+    let existingDate = new Date().toLocaleDateString('ar-EG');
+    let existingId = Date.now();
+
+    if (existingIdx !== -1) {
+        existingDate = invoices[existingIdx].date;
+        existingId = invoices[existingIdx].id;
+        revertInvoiceEffects(invoices[existingIdx]);
+        invoices.splice(existingIdx, 1);
+    }
+
+    if (!items.length) {
+        localStorage.removeItem(`erp_draft_${mode}_${ledger}`);
+        saveAll();
+        renderCart(mode);
+        return;
+    }
+
+    const { itemsSubtotal, invDiscCash, invDiscPct, invDiscPctValue, finalNetTotal } = getInvoiceDiscountDetails(mode);
+    const total = finalNetTotal;
+
+    const warehouse = document.getElementById(`${mode}Warehouse`).value;
+    const method = document.getElementById(`${mode}Payment`).value;
+    const paidInputRaw = document.getElementById(`${mode}Paid`).value.trim();
+
+    let paid = 0;
+    if (method === 'credit') {
+        paid = paidInputRaw !== '' ? Math.max(0, parseFloat(paidInputRaw) || 0) : 0;
+    } else {
+        paid = paidInputRaw !== '' ? Math.max(0, parseFloat(paidInputRaw) || 0) : total;
+    }
+    if (paid > total) paid = total;
+    const remaining = total - paid;
+    const paidMethod = method === 'credit' ? 'cash' : method;
+
+    const isSupplierMode = (mode === 'purchase' || mode === 'purchaseReturn');
+    const partyType = isSupplierMode ? 'supplier' : 'customer';
+    const defaultCashName = isSupplierMode ? 'مورد نقدي' : 'عميل نقدي';
+    const rawName = document.getElementById(`${mode}Party`).value;
+    const party = getOrCreateParty(rawName, partyType, defaultCashName);
+    const partyName = party ? party.name : defaultCashName;
+
+    items.forEach(i => {
+        let p = products.find(prod => prod.code === i.code);
+        if (!p && mode === 'purchase') {
+            p = {
+                code: i.code,
+                name: i.name,
+                partyName: partyName,
+                ledger: ledger,
+                buyPrice: i.buyPrice,
+                wholesalePrice: i.wholesalePrice || i.sellPrice,
+                sellPrice: i.sellPrice,
+                stockMain: 0,
+                stockSub: 0
+            };
+            products.push(p);
+        }
+        if (p) {
+            if (mode === 'purchase' || mode === 'saleReturn') {
+                if (warehouse === 'main') p.stockMain += i.qty;
+                else p.stockSub += i.qty;
+            } else if (mode === 'sale' || mode === 'purchaseReturn') {
+                if (warehouse === 'main') p.stockMain -= i.qty;
+                else p.stockSub -= i.qty;
+            }
+            if (mode === 'purchase') {
+                p.name = i.name;
+                p.partyName = partyName;
+                p.ledger = ledger;
+                p.buyPrice = i.buyPrice;
+                p.wholesalePrice = i.wholesalePrice || i.sellPrice;
+                p.sellPrice = i.sellPrice;
+            }
+        }
+    });
+
+    const invRef = `${invType}_${ledger}`;
+    if (paid > 0) {
+        if (mode === 'purchase') {
+            treasury.transactions.unshift({ date: existingDate, type: 'صرف مشتريات', method: paidMethod, amount: paid, note: `شراء من ${partyName} (فاتورة ${ledger})`, invRef });
+        } else if (mode === 'sale') {
+            treasury.transactions.unshift({ date: existingDate, type: 'وارد مبيعات', method: paidMethod, amount: paid, note: `مبيعات لـ ${partyName} (فاتورة ${ledger})`, invRef });
+        } else if (mode === 'saleReturn') {
+            treasury.transactions.unshift({ date: existingDate, type: 'مرتجع مبيعات', method: paidMethod, amount: paid, note: `مرتجع مبيعات من ${partyName} (فاتورة ${ledger})`, invRef });
+        } else if (mode === 'purchaseReturn') {
+            treasury.transactions.unshift({ date: existingDate, type: 'مرتجع مشتريات', method: paidMethod, amount: paid, note: `مرتجع مشتريات إلى ${partyName} (فاتورة ${ledger})`, invRef });
+        }
+    }
+
+    if (remaining > 0 && party) {
+        if (mode === 'purchase' || mode === 'sale') {
+            party.balance += remaining;
+        } else {
+            party.balance -= remaining;
+        }
+    }
+
+    invoices.unshift({
+        id: existingId,
+        type: invType,
+        partyName,
+        partyType,
+        warehouse,
+        ledger,
+        items: JSON.parse(JSON.stringify(items)),
+        itemsSubtotal,
+        invDiscCash,
+        invDiscPct,
+        invDiscPctValue,
+        total,
+        paid,
+        remaining,
+        method,
+        paidMethod,
+        date: existingDate
+    });
+
+    saveAll();
+    renderCart(mode);
+};
+
+printCurrentInvoice = function() {
+    const mode = tabToMode[currentTab];
+    if (!mode) return alert('⚠️ افتح تبويب فاتورة للطباعة!');
+    const items = carts[mode] || [];
+    if (!items.length) return alert('⚠️ الفاتورة فارغة!');
+
+    const titleMap = {
+        sale: 'فاتورة مبيعات',
+        purchase: 'فاتورة مشتريات',
+        saleReturn: 'إشعار مرتجع مبيعات',
+        purchaseReturn: 'إشعار مرتجع مشتريات'
+    };
+    const partyName = document.getElementById(`${mode}Party`).value.trim() || 'نقدي';
+    const ledger = document.getElementById(`${mode}Ledger`).value.trim() || '1';
+    const paySelect = document.getElementById(`${mode}Payment`);
+    const paymentText = paySelect.options[paySelect.selectedIndex].text;
+
+    const { itemsSubtotal, invDiscCash, invDiscPct, invDiscPctValue, finalNetTotal } = getInvoiceDiscountDetails(mode);
+
+    const rowsHtml = items.map(i => {
+        const price = mode === 'purchase' ? i.buyPrice : i.price;
+        return `<tr>
+            <td style="border:1px solid #000;padding:6px;">${i.name}</td>
+            <td style="border:1px solid #000;padding:6px;">${i.qty}</td>
+            <td style="border:1px solid #000;padding:6px;">${price.toFixed(2)}</td>
+            <td style="border:1px solid #000;padding:6px;">${(i.discount || 0).toFixed(2)}</td>
+            <td style="border:1px solid #000;padding:6px;">${i.netTotal.toFixed(2)}</td>
+        </tr>`;
+    }).join('');
+
+    let discountSummaryHtml = '';
+    if (invDiscCash > 0 || invDiscPct > 0) {
+        discountSummaryHtml = `
+            <p style="text-align:left;margin:6px 0;">إجمالي الأصناف: <strong>${itemsSubtotal.toFixed(2)} ج.م</strong></p>
+            ${invDiscCash > 0 ? `<p style="text-align:left;margin:4px 0;color:#b91c1c;">خصم فاتورة نقدي: <strong>-${invDiscCash.toFixed(2)} ج.م</strong></p>` : ''}
+            ${invDiscPct > 0 ? `<p style="text-align:left;margin:4px 0;color:#b91c1c;">خصم فاتورة نسبة (${invDiscPct}%): <strong>-${invDiscPctValue.toFixed(2)} ج.م</strong></p>` : ''}
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `
+        ${getPrintHeaderHtml()}
+        <div style="text-align:center;margin-bottom:15px;">
+            <h2 style="margin:0 0 5px 0;">${titleMap[mode]}</h2>
+            <p style="margin:3px 0;">التاريخ: ${new Date().toLocaleString('ar-EG')} | رقم الفاتورة: <strong>${ledger}</strong></p>
+            <p style="margin:3px 0;">الطرف: <strong>${partyName}</strong> | الدفع: <strong>${paymentText}</strong></p>
+        </div>
+        <table style="width:100%;border-collapse:collapse;text-align:center;">
+            <thead>
+                <tr style="background:#eee;">
+                    <th style="border:1px solid #000;padding:6px;">الصنف</th>
+                    <th style="border:1px solid #000;padding:6px;">الكمية</th>
+                    <th style="border:1px solid #000;padding:6px;">السعر</th>
+                    <th style="border:1px solid #000;padding:6px;">الخصم</th>
+                    <th style="border:1px solid #000;padding:6px;">الصافي</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>
+        ${discountSummaryHtml}
+        <h3 style="text-align:left;margin-top:10px;">الإجمالي الصافي النهائي: ${finalNetTotal.toFixed(2)} ج.م</h3>`;
+    window.print();
+};
+
+updateFooterTotals();
+
+// --- إخفاء منطقة الطباعة تماماً على الشاشة ومسحها تلقائياً بعد الطباعة أو Cancel ---
+(function setupCleanPrint() {
+    const style = document.createElement('style');
+    style.innerHTML = `
+        @media screen {
+            #printArea { display: none !important; }
+        }
+        @media print {
+            #printArea { display: block !important; }
+        }
+    `;
+    document.head.appendChild(style);
+
+    window.addEventListener('afterprint', function() {
+        const area = document.getElementById('printArea');
+        if (area) area.innerHTML = '';
+    });
+})();
+
 
