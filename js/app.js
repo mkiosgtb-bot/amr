@@ -2584,4 +2584,1481 @@ updateFooterTotals();
     });
 })();
 
+// --- 1. طباعة الباركود (بدون السعر) في المشتريات والمخزن وبضاعة أول المدة ---
+function printProductBarcode(code, name, defaultQty) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    if (!cleanCode) return alert('⚠️ لا يوجد كود لهذا الصنف!');
+
+    const copiesInput = prompt(`أدخل عدد استيكرات الباركود المطلوب طباعتها للصنف (${cleanName}):`, defaultQty > 0 ? defaultQty : 1);
+    if (copiesInput === null) return;
+    const copies = Math.min(500, Math.max(1, parseInt(copiesInput) || 1));
+
+    let stickersHtml = '';
+    for (let i = 0; i < copies; i++) {
+        stickersHtml += `
+            <div style="display:inline-block; width:48mm; height:28mm; border:1px dashed #999; margin:2mm; padding:2mm; text-align:center; vertical-align:top; page-break-inside:avoid; font-family:Tahoma, sans-serif;">
+                <div style="font-size:9px; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${COMPANY_INFO.name}</div>
+                <div style="font-size:10px; font-weight:bold; margin:1px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${cleanName}</div>
+                <svg class="barcode-svg" jsbarcode-format="CODE128" jsbarcode-value="${cleanCode}" jsbarcode-width="1.4" jsbarcode-height="26" jsbarcode-fontsize="11" jsbarcode-margin="0"></svg>
+            </div>
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `<div style="text-align:center; direction:rtl;">${stickersHtml}</div>`;
+
+    if (typeof JsBarcode === 'function') {
+        try {
+            JsBarcode('.barcode-svg').init();
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    setTimeout(() => window.print(), 150);
+}
+
+// تحديث جدول المشتريات لإضافة زرار الباركود جنب الحذف
+const _prevRenderCartForBarcode = renderCart;
+renderCart = function(mode) {
+    if (mode !== 'purchase') return _prevRenderCartForBarcode(mode);
+    const tbody = document.getElementById('purchaseItemsBody');
+    if (!tbody) return;
+    tbody.innerHTML = (carts.purchase || []).map((item, index) => `
+        <tr>
+            <td>${item.code}</td>
+            <td><strong>${item.name}</strong></td>
+            <td>${item.qty}</td>
+            <td>${item.buyPrice.toFixed(2)}</td>
+            <td>${(item.wholesalePrice || item.sellPrice).toFixed(2)}</td>
+            <td>${item.sellPrice.toFixed(2)}</td>
+            <td>${item.discount.toFixed(2)}</td>
+            <td><strong>${item.netTotal.toFixed(2)}</strong></td>
+            <td><button class="btn-primary" style="padding:4px 8px;" onclick="editCartItem('purchase', ${index})"><i class="bi bi-pencil-square"></i></button></td>
+            <td><button class="btn-save" style="padding:4px 8px;" title="طباعة باركود" onclick="printProductBarcode('${item.code}', '${String(item.name).replace(/'/g, "\\'")}', ${item.qty})"><i class="bi bi-upc-scan"></i></button></td>
+            <td><button class="btn-clear" style="padding:4px 8px;" onclick="removeCartItem('purchase', ${index})"><i class="bi bi-trash"></i></button></td>
+        </tr>
+    `).join('');
+    updateFooterTotals();
+};
+
+// تحديث جدول بيانات الأصناف في المخزن لإضافة زرار الباركود جنب الحذف
+filterInventory = function() {
+    const searchEl = document.getElementById('inventorySearch');
+    const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+
+    const filtered = products.filter(p => {
+        return !query ||
+            String(p.code).toLowerCase().includes(query) ||
+            String(p.name).toLowerCase().includes(query);
+    });
+
+    const tbody = document.getElementById('inventoryBody');
+    if (!tbody) return;
+    tbody.innerHTML = filtered.map(p => {
+        const totalQty = (p.stockMain || 0) + (p.stockSub || 0);
+        const totalCost = totalQty * (p.buyPrice || 0);
+        return `<tr>
+            <td>${p.code}</td>
+            <td><strong>${p.name}</strong></td>
+            <td>${p.stockMain || 0}</td>
+            <td>${p.stockSub || 0}</td>
+            <td><strong style="color:#1e3a8a;">${totalQty}</strong></td>
+            <td>${(p.buyPrice || 0).toFixed(2)}</td>
+            <td>${(p.wholesalePrice || p.sellPrice || 0).toFixed(2)}</td>
+            <td>${(p.sellPrice || 0).toFixed(2)}</td>
+            <td><strong style="color:#16a34a;">${totalCost.toFixed(2)} ج.م</strong></td>
+            <td><button class="btn-primary" onclick="editInventoryItem('${p.code}')"><i class="bi bi-pencil-square"></i> تعديل</button></td>
+            <td><button class="btn-save" onclick="printProductBarcode('${p.code}', '${String(p.name).replace(/'/g, "\\'")}', ${totalQty})"><i class="bi bi-upc-scan"></i> باركود</button></td>
+            <td><button class="btn-clear" onclick="deleteInventoryItem('${p.code}')"><i class="bi bi-trash"></i> حذف</button></td>
+        </tr>`;
+    }).join('');
+};
+
+// تحديث جدول بضاعة أول المدة لإضافة زرار الباركود جنب الحذف
+renderOpeningRecords = function() {
+    const tbody = document.getElementById('openingStockBody');
+    if (!tbody) return;
+    tbody.innerHTML = openingRecords.length ? openingRecords.map(o => {
+        const prod = products.find(p => String(p.code).trim() === String(o.code).trim());
+        const currentQty = prod
+            ? (o.warehouse === 'main' ? (prod.stockMain || 0) : (prod.stockSub || 0))
+            : o.qty;
+        const currentTotalValue = currentQty * (o.buyPrice || 0);
+
+        return `
+        <tr>
+            <td>${o.date}</td>
+            <td>${o.warehouse === 'main' ? 'المخزن الرئيسي' : 'المخزن الفرعي (2)'}</td>
+            <td>${o.code}</td>
+            <td><strong>${o.name}</strong></td>
+            <td style="color:#15803d; font-weight:bold;">${currentQty}</td>
+            <td>${o.buyPrice.toFixed(2)}</td>
+            <td>${o.wholesalePrice.toFixed(2)}</td>
+            <td>${o.sellPrice.toFixed(2)}</td>
+            <td><strong>${currentTotalValue.toFixed(2)} ج.م</strong></td>
+            <td><button class="btn-save" onclick="printProductBarcode('${o.code}', '${String(o.name).replace(/'/g, "\\'")}', ${currentQty})"><i class="bi bi-upc-scan"></i> باركود</button></td>
+            <td><button class="btn-clear" onclick="deleteOpeningRecord(${o.id})"><i class="bi bi-trash"></i> حذف</button></td>
+        </tr>
+    `;
+    }).join('') : '<tr><td colspan="11" style="color:#64748b; padding:15px;">لا توجد أصناف مسجلة في بضاعة أول المدة.</td></tr>';
+};
+
+// --- 2. إضافة الإيداعات لمعادلة صافي الربح الفعلي ---
+calculateFinancialSummary = function() {
+    recalculateTreasuryFromTransactions();
+    const totalCash = (treasury.cash || 0) + (treasury.vodafone || 0) + (treasury.instapay || 0);
+
+    let grossSales = 0;
+    let saleReturnsTotal = 0;
+    let grossPurchases = 0;
+    let purchaseReturnsTotal = 0;
+    let salesGrossProfit = 0;
+
+    invoices.forEach(inv => {
+        if (inv.type === 'مبيعات') {
+            grossSales += inv.total;
+            inv.items.forEach(it => {
+                const prod = products.find(p => p.code === it.code);
+                const buyCost = it.costPrice !== undefined ? it.costPrice : (prod ? prod.buyPrice : 0);
+                salesGrossProfit += it.netTotal - (it.qty * buyCost);
+            });
+        } else if (inv.type === 'مرتجع مبيعات') {
+            saleReturnsTotal += inv.total;
+            inv.items.forEach(it => {
+                const prod = products.find(p => p.code === it.code);
+                const buyCost = it.costPrice !== undefined ? it.costPrice : (prod ? prod.buyPrice : 0);
+                salesGrossProfit -= it.netTotal - (it.qty * buyCost);
+            });
+        } else if (inv.type === 'مشتريات') {
+            grossPurchases += inv.total;
+        } else if (inv.type === 'مرتجع مشتريات') {
+            purchaseReturnsTotal += inv.total;
+        }
+    });
+
+    const netSales = grossSales - saleReturnsTotal;
+    const netPurchases = grossPurchases - purchaseReturnsTotal;
+
+    let manualAndSalaryExpenses = 0;
+    let totalDeposits = 0;
+    (treasury.transactions || []).forEach(t => {
+        if (t.type === 'مصروفات' || t.type === 'صرف راتب') {
+            manualAndSalaryExpenses += (parseFloat(t.amount) || 0);
+        } else if (t.type === 'إيداع') {
+            totalDeposits += (parseFloat(t.amount) || 0);
+        }
+    });
+
+    const wasteLoss = (wasteRecords || []).reduce((sum, w) => sum + (w.totalLoss || 0), 0);
+    const totalExpenses = manualAndSalaryExpenses + wasteLoss;
+
+    // صافي الربح الفعلي = (صافي المبيعات + إجمالي الإيداعات) - صافي المشتريات - إجمالي المصاريف
+    const actualNetProfit = (netSales + totalDeposits) - netPurchases - totalExpenses;
+
+    return {
+        totalCash,
+        netSales,
+        totalExpenses,
+        salesGrossProfit,
+        actualNetProfit
+    };
+};
+// --- 3. محضر جرد المخازن (العجز والزيادة وتسميعها في المخزن والخزينة والأرباح) ---
+let auditRecords = JSON.parse(localStorage.getItem('erp_audit_records')) || [];
+
+const _prevSwitchInventoryView = switchInventoryView;
+switchInventoryView = function(view) {
+    const auditSec = document.getElementById('invAuditSection');
+    const auditBtn = document.getElementById('btnInvAuditView');
+    if (auditSec) auditSec.style.display = (view === 'audit') ? 'block' : 'none';
+    if (auditBtn) auditBtn.className = (view === 'audit') ? 'btn-save' : 'btn-primary';
+
+    if (view === 'audit') {
+        ['invStockSection', 'invWasteSection', 'invOpeningSection', 'invHistorySection'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = 'none';
+        });
+        ['btnInvStockView', 'btnInvWasteView', 'btnInvOpeningView', 'btnInvHistoryView'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn) btn.className = 'btn-primary';
+        });
+        renderInventoryAuditTable();
+        renderAuditHistory();
+        return;
+    }
+
+    _prevSwitchInventoryView(view);
+};
+
+function renderInventoryAuditTable() {
+    const tbody = document.getElementById('auditTableBody');
+    if (!tbody) return;
+
+    const wh = document.getElementById('auditWarehouseSelect') ? document.getElementById('auditWarehouseSelect').value : 'main';
+    const query = document.getElementById('auditSearchInput') ? document.getElementById('auditSearchInput').value.trim().toLowerCase() : '';
+
+    const filtered = products.filter(p => !query || String(p.code).toLowerCase().includes(query) || String(p.name).toLowerCase().includes(query));
+
+    tbody.innerHTML = filtered.length ? filtered.map(p => {
+        const bookQty = wh === 'main' ? (p.stockMain || 0) : (p.stockSub || 0);
+        const buyPrice = p.buyPrice || 0;
+        return `
+            <tr data-audit-code="${p.code}">
+                <td>${p.code}</td>
+                <td><strong>${p.name}</strong></td>
+                <td>${buyPrice.toFixed(2)}</td>
+                <td><strong>${bookQty}</strong></td>
+                <td>
+                    <input type="number" class="audit-actual-input" data-code="${p.code}" data-book="${bookQty}" data-cost="${buyPrice}" value="${bookQty}" min="0" style="width:95px; text-align:center;" oninput="recalcAuditRow('${p.code}')">
+                </td>
+                <td id="audit_diff_${p.code}" style="font-weight:bold; color:#64748b;">متطابق (0)</td>
+                <td id="audit_val_${p.code}" style="font-weight:bold; color:#64748b;">0.00 ج.م</td>
+                <td>
+                    <button type="button" class="btn-primary" style="padding:5px 10px; font-size:0.82rem;" onclick="applySingleItemAudit('${p.code}')">اعتماد</button>
+                </td>
+            </tr>
+        `;
+    }).join('') : '<tr><td colspan="8" style="color:#64748b; padding:15px;">لا توجد أصناف في المخزن لجردها.</td></tr>';
+
+    updateAuditSummaryTotals();
+}
+
+function recalcAuditRow(code) {
+    const input = document.querySelector(`.audit-actual-input[data-code="${code}"]`);
+    if (!input) return;
+
+    const bookQty = parseFloat(input.getAttribute('data-book')) || 0;
+    const cost = parseFloat(input.getAttribute('data-cost')) || 0;
+    const actualQty = parseFloat(input.value);
+
+    const diffCell = document.getElementById(`audit_diff_${code}`);
+    const valCell = document.getElementById(`audit_val_${code}`);
+    if (!diffCell || !valCell) return;
+
+    if (isNaN(actualQty)) {
+        diffCell.innerText = 'متطابق (0)';
+        diffCell.style.color = '#64748b';
+        valCell.innerText = '0.00 ج.م';
+        valCell.style.color = '#64748b';
+        updateAuditSummaryTotals();
+        return;
+    }
+
+    const diff = actualQty - bookQty;
+    const moneyDiff = Math.abs(diff) * cost;
+
+    if (diff < 0) {
+        diffCell.innerText = `عجز (${diff})`;
+        diffCell.style.color = '#dc2626';
+        valCell.innerText = `-${moneyDiff.toFixed(2)} ج.م`;
+        valCell.style.color = '#dc2626';
+    } else if (diff > 0) {
+        diffCell.innerText = `زيادة (+${diff})`;
+        diffCell.style.color = '#16a34a';
+        valCell.innerText = `+${moneyDiff.toFixed(2)} ج.م`;
+        valCell.style.color = '#16a34a';
+    } else {
+        diffCell.innerText = 'متطابق (0)';
+        diffCell.style.color = '#64748b';
+        valCell.innerText = '0.00 ج.م';
+        valCell.style.color = '#64748b';
+    }
+
+    updateAuditSummaryTotals();
+}
+
+function updateAuditSummaryTotals() {
+    let totalShortage = 0;
+    let totalSurplus = 0;
+
+    document.querySelectorAll('.audit-actual-input').forEach(inp => {
+        const bookQty = parseFloat(inp.getAttribute('data-book')) || 0;
+        const cost = parseFloat(inp.getAttribute('data-cost')) || 0;
+        const actualQty = parseFloat(inp.value);
+        if (isNaN(actualQty)) return;
+
+        const diff = actualQty - bookQty;
+        if (diff < 0) totalShortage += Math.abs(diff) * cost;
+        else if (diff > 0) totalSurplus += diff * cost;
+    });
+
+    const netDiff = totalSurplus - totalShortage;
+    const shEl = document.getElementById('auditTotalShortage');
+    const suEl = document.getElementById('auditTotalSurplus');
+    const netEl = document.getElementById('auditNetDiff');
+
+    if (shEl) shEl.innerText = `${totalShortage.toFixed(2)} ج.م`;
+    if (suEl) suEl.innerText = `${totalSurplus.toFixed(2)} ج.م`;
+    if (netEl) {
+        netEl.innerText = `${netDiff >= 0 ? '+' : ''}${netDiff.toFixed(2)} ج.م`;
+        netEl.style.color = netDiff < 0 ? '#dc2626' : (netDiff > 0 ? '#16a34a' : '#1e3a8a');
+    }
+}
+function processSingleAuditSettlement(code, actualQty, wh) {
+    const prod = products.find(p => String(p.code) === String(code));
+    if (!prod) return false;
+
+    const bookQty = wh === 'main' ? (prod.stockMain || 0) : (prod.stockSub || 0);
+    const diff = actualQty - bookQty;
+    if (diff === 0) return false;
+
+    const cost = prod.buyPrice || 0;
+    const moneyDiff = Math.abs(diff) * cost;
+    const dateStr = new Date().toLocaleDateString('ar-EG');
+    const whLabel = wh === 'main' ? 'المخزن الرئيسي' : 'المخزن الفرعي (2)';
+
+    if (wh === 'main') prod.stockMain = actualQty;
+    else prod.stockSub = actualQty;
+
+    if (diff < 0) {
+        if (moneyDiff > 0) {
+            treasury.transactions.unshift({
+                date: dateStr,
+                type: 'مصروفات',
+                method: 'cash',
+                amount: moneyDiff,
+                note: `عجز جرد مخزن (${whLabel}) - صنف: ${prod.name} (عجز ${Math.abs(diff)})`
+            });
+        }
+        auditRecords.unshift({
+            id: Date.now() + Math.random(),
+            date: dateStr,
+            warehouse: whLabel,
+            code: prod.code,
+            name: prod.name,
+            bookQty,
+            actualQty,
+            status: `عجز (${diff})`,
+            isShortage: true,
+            moneyDiff
+        });
+    } else {
+        if (moneyDiff > 0) {
+            treasury.transactions.unshift({
+                date: dateStr,
+                type: 'إيداع',
+                method: 'cash',
+                amount: moneyDiff,
+                note: `زيادة جرد مخزن (${whLabel}) - صنف: ${prod.name} (زيادة +${diff})`
+            });
+        }
+        auditRecords.unshift({
+            id: Date.now() + Math.random(),
+            date: dateStr,
+            warehouse: whLabel,
+            code: prod.code,
+            name: prod.name,
+            bookQty,
+            actualQty,
+            status: `زيادة (+${diff})`,
+            isShortage: false,
+            moneyDiff
+        });
+    }
+
+    localStorage.setItem('erp_audit_records', JSON.stringify(auditRecords));
+    return true;
+}
+
+function applySingleItemAudit(code) {
+    const input = document.querySelector(`.audit-actual-input[data-code="${code}"]`);
+    if (!input) return;
+
+    const actualQty = parseFloat(input.value);
+    if (isNaN(actualQty) || actualQty < 0) return alert('⚠️ أدخل كمية فعلية صحيحة!');
+
+    const bookQty = parseFloat(input.getAttribute('data-book')) || 0;
+    if (actualQty === bookQty) return alert('ℹ️ الرصيد الفعلي مطابق للدفتري، لا يوجد عجز أو زيادة.');
+
+    const wh = document.getElementById('auditWarehouseSelect').value;
+    if (!confirm('هل تريد اعتماد تسوية الجرد لهذا الصنف وتعديل المخزن والخزينة؟')) return;
+
+    processSingleAuditSettlement(code, actualQty, wh);
+    saveAll();
+    renderInventoryAuditTable();
+    renderAuditHistory();
+    alert('✅ تم اعتماد تسوية الجرد وتحديث المخزن والخزينة بنجاح!');
+}
+
+function applyAllInventoryAudit() {
+    const wh = document.getElementById('auditWarehouseSelect').value;
+    const inputs = Array.from(document.querySelectorAll('.audit-actual-input'));
+    let changedCount = 0;
+
+    inputs.forEach(inp => {
+        const bookQty = parseFloat(inp.getAttribute('data-book')) || 0;
+        const actualQty = parseFloat(inp.value);
+        if (!isNaN(actualQty) && actualQty >= 0 && actualQty !== bookQty) {
+            changedCount++;
+        }
+    });
+
+    if (changedCount === 0) return alert('ℹ️ جميع الأصناف مطابقة للرصيد الدفتري، لا توجد فروقات لتسويتها.');
+    if (!confirm(`⚠️ هل تريد اعتماد تسوية الجرد لـ (${changedCount}) صنف وتحديث أرصدة المخزن والخزينة والأرباح؟`)) return;
+
+    inputs.forEach(inp => {
+        const code = inp.getAttribute('data-code');
+        const bookQty = parseFloat(inp.getAttribute('data-book')) || 0;
+        const actualQty = parseFloat(inp.value);
+        if (!isNaN(actualQty) && actualQty >= 0 && actualQty !== bookQty) {
+            processSingleAuditSettlement(code, actualQty, wh);
+        }
+    });
+
+    saveAll();
+    renderInventoryAuditTable();
+    renderAuditHistory();
+    alert(`✅ تم اعتماد محضر الجرد بالكامل (${changedCount} صنف) وتحديث المخزن والخزينة والأرباح!`);
+}
+function renderAuditHistory() {
+    const tbody = document.getElementById('auditHistoryBody');
+    if (!tbody) return;
+
+    tbody.innerHTML = auditRecords.length ? auditRecords.map(a => {
+        const statusColor = a.isShortage ? '#dc2626' : '#16a34a';
+        const sign = a.isShortage ? '-' : '+';
+        return `
+            <tr>
+                <td>${a.date}</td>
+                <td>${a.warehouse}</td>
+                <td>${a.code}</td>
+                <td><strong>${a.name}</strong></td>
+                <td>${a.bookQty}</td>
+                <td><strong>${a.actualQty}</strong></td>
+                <td style="color:${statusColor}; font-weight:bold;">${a.status}</td>
+                <td style="color:${statusColor}; font-weight:bold;">${sign}${a.moneyDiff.toFixed(2)} ج.م</td>
+            </tr>
+        `;
+    }).join('') : '<tr><td colspan="8" style="color:#64748b; padding:15px;">لا توجد محاضر جرد معتمدة سابقة.</td></tr>';
+}
+
+function printInventoryAudit() {
+    const whSelect = document.getElementById('auditWarehouseSelect');
+    const whText = whSelect ? whSelect.options[whSelect.selectedIndex].text : 'المخزن الرئيسي';
+    const shText = document.getElementById('auditTotalShortage') ? document.getElementById('auditTotalShortage').innerText : '0.00 ج.م';
+    const suText = document.getElementById('auditTotalSurplus') ? document.getElementById('auditTotalSurplus').innerText : '0.00 ج.م';
+    const netText = document.getElementById('auditNetDiff') ? document.getElementById('auditNetDiff').innerText : '0.00 ج.م';
+
+    let rowsHtml = '';
+    document.querySelectorAll('.audit-actual-input').forEach(inp => {
+        const code = inp.getAttribute('data-code');
+        const prod = products.find(p => String(p.code) === String(code));
+        if (!prod) return;
+        const bookQty = parseFloat(inp.getAttribute('data-book')) || 0;
+        const actualQty = parseFloat(inp.value) || 0;
+        const diffCell = document.getElementById(`audit_diff_${code}`);
+        const valCell = document.getElementById(`audit_val_${code}`);
+        const diffText = diffCell ? diffCell.innerText : 'متطابق (0)';
+        const valText = valCell ? valCell.innerText : '0.00 ج.م';
+
+        rowsHtml += `
+            <tr>
+                <td style="border:1px solid #000; padding:6px;">${code}</td>
+                <td style="border:1px solid #000; padding:6px;">${prod.name}</td>
+                <td style="border:1px solid #000; padding:6px;">${bookQty}</td>
+                <td style="border:1px solid #000; padding:6px;">${actualQty}</td>
+                <td style="border:1px solid #000; padding:6px;">${diffText}</td>
+                <td style="border:1px solid #000; padding:6px;">${valText}</td>
+            </tr>
+        `;
+    });
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `
+        ${getPrintHeaderHtml()}
+        <div style="text-align:center; margin-bottom:15px;">
+            <h2 style="margin:0 0 5px 0;">محضر جرد المخازن</h2>
+            <p style="margin:3px 0;">المخزن: <strong>${whText}</strong> | التاريخ: ${new Date().toLocaleString('ar-EG')}</p>
+            <p style="margin:3px 0;">إجمالي العجز: <strong>${shText}</strong> | إجمالي الزيادة: <strong>${suText}</strong> | صافي الفرق: <strong>${netText}</strong></p>
+        </div>
+        <table style="width:100%; border-collapse:collapse; text-align:center;">
+            <thead>
+                <tr style="background:#eee;">
+                    <th style="border:1px solid #000; padding:6px;">الكود</th>
+                    <th style="border:1px solid #000; padding:6px;">الصنف</th>
+                    <th style="border:1px solid #000; padding:6px;">الدفتري</th>
+                    <th style="border:1px solid #000; padding:6px;">الفعلي</th>
+                    <th style="border:1px solid #000; padding:6px;">الفرق</th>
+                    <th style="border:1px solid #000; padding:6px;">القيمة</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>
+    `;
+    window.print();
+}
+
+renderAll();
+
+
+// --- 1. تعديل العملاء والموردين ---
+function editParty(id) {
+    const party = parties.find(p => p.id === id);
+    if (!party) return;
+
+    const oldName = party.name;
+    const newName = prompt(`تعديل اسم ${party.type === 'customer' ? 'العميل' : 'المورد'}:`, party.name);
+    if (!newName || !newName.trim()) return;
+
+    const newPhone = prompt('تعديل رقم الهاتف:', party.phone || '-');
+    if (newPhone === null) return;
+
+    const newBalance = parseFloat(prompt('تعديل الرصيد المتبقي (ج.م):', party.balance || 0));
+    if (isNaN(newBalance)) return;
+
+    const trimmedName = newName.trim();
+    party.name = trimmedName;
+    party.phone = newPhone.trim() || '-';
+    party.balance = newBalance;
+
+    // تحديث الاسم في جميع الفواتير السابقة إذا تغير
+    if (oldName !== trimmedName) {
+        invoices.forEach(inv => {
+            if (inv.partyName === oldName && inv.partyType === party.type) {
+                inv.partyName = trimmedName;
+            }
+        });
+    }
+
+    saveAll();
+    alert(`✅ تم تعديل بيانات "${trimmedName}" بنجاح!`);
+}
+
+// --- 2. متوسط سعر الشراء (التكلفة) في المشتريات والمخزن ---
+function getProductAvgCost(prod) {
+    if (!prod) return 0;
+    return prod.avgCost !== undefined ? (parseFloat(prod.avgCost) || 0) : (parseFloat(prod.buyPrice) || 0);
+}
+
+// عرض متوسط التكلفة في شريط المشتريات عند البحث بالاسم أو الكود
+const _prevHandlePurchaseNameInput = handlePurchaseNameInput;
+handlePurchaseNameInput = function() {
+    _prevHandlePurchaseNameInput();
+    const code = document.getElementById('purchase_code') ? document.getElementById('purchase_code').value.trim() : '';
+    const prod = products.find(p => String(p.code).trim() === code);
+    const avgEl = document.getElementById('purchase_avgCost');
+    if (avgEl) {
+        avgEl.value = prod ? getProductAvgCost(prod).toFixed(2) : '0.00';
+    }
+};
+
+const _prevLookupProduct = lookupProduct;
+lookupProduct = function(mode) {
+    _prevLookupProduct(mode);
+    if (mode === 'purchase') {
+        const code = document.getElementById('purchase_code').value.trim();
+        const prod = products.find(p => String(p.code).trim() === code);
+        const avgEl = document.getElementById('purchase_avgCost');
+        if (avgEl) {
+            avgEl.value = prod ? getProductAvgCost(prod).toFixed(2) : '0.00';
+        }
+    }
+};
+
+// حساب متوسط التكلفة المرجح عند إضافة صنف في المشتريات
+const _prevAddEntryToCart = addEntryToCart;
+addEntryToCart = function(mode) {
+    if (mode === 'purchase') {
+        const code = document.getElementById('purchase_code').value.trim() || generateNextProductCode();
+        const qty = parseFloat(document.getElementById('purchase_qty').value) || 0;
+        const buyPrice = parseFloat(document.getElementById('purchase_buyPrice').value) || 0;
+
+        const prod = products.find(p => String(p.code).trim() === code);
+        const oldQty = prod ? Math.max(0, (prod.stockMain || 0) + (prod.stockSub || 0)) : 0;
+        const oldAvg = prod ? getProductAvgCost(prod) : buyPrice;
+
+        const newAvgCost = (oldQty + qty) > 0
+            ? ((oldQty * oldAvg) + (qty * buyPrice)) / (oldQty + qty)
+            : buyPrice;
+
+        _prevAddEntryToCart(mode);
+
+        if (carts.purchase.length > 0) {
+            carts.purchase[carts.purchase.length - 1].avgCost = newAvgCost;
+            syncCurrentInvoiceToSystem('purchase');
+        }
+        if (document.getElementById('purchase_avgCost')) {
+            document.getElementById('purchase_avgCost').value = '0.00';
+        }
+        return;
+    }
+
+    _prevAddEntryToCart(mode);
+};
+
+// تحديث جدول المشتريات لإظهار عمود متوسط التكلفة
+const _prevRenderCartWithAvg = renderCart;
+renderCart = function(mode) {
+    if (mode !== 'purchase') return _prevRenderCartWithAvg(mode);
+    const tbody = document.getElementById('purchaseItemsBody');
+    if (!tbody) return;
+    tbody.innerHTML = (carts.purchase || []).map((item, index) => {
+        const prod = products.find(p => String(p.code).trim() === String(item.code).trim());
+        const itemAvg = item.avgCost !== undefined ? item.avgCost : (prod ? getProductAvgCost(prod) : item.buyPrice);
+        return `
+            <tr>
+                <td>${item.code}</td>
+                <td><strong>${item.name}</strong></td>
+                <td>${item.qty}</td>
+                <td>${item.buyPrice.toFixed(2)}</td>
+                <td style="color:#0369a1; font-weight:bold;">${itemAvg.toFixed(2)}</td>
+                <td>${(item.wholesalePrice || item.sellPrice).toFixed(2)}</td>
+                <td>${item.sellPrice.toFixed(2)}</td>
+                <td>${item.discount.toFixed(2)}</td>
+                <td><strong>${item.netTotal.toFixed(2)}</strong></td>
+                <td><button class="btn-primary" style="padding:4px 8px;" onclick="editCartItem('purchase', ${index})"><i class="bi bi-pencil-square"></i></button></td>
+                <td><button class="btn-save" style="padding:4px 8px;" title="طباعة باركود" onclick="printProductBarcode('${item.code}', '${String(item.name).replace(/'/g, "\\'")}', ${item.qty})"><i class="bi bi-upc-scan"></i></button></td>
+                <td><button class="btn-clear" style="padding:4px 8px;" onclick="removeCartItem('purchase', ${index})"><i class="bi bi-trash"></i></button></td>
+            </tr>
+        `;
+    }).join('');
+    updateFooterTotals();
+};
+// --- 3. ربط متوسط التكلفة بالمخزن وجداول العملاء والموردين وبضاعة أول المدة ---
+const _prevSyncCurrentInvoiceToSystem = syncCurrentInvoiceToSystem;
+syncCurrentInvoiceToSystem = function(mode) {
+    _prevSyncCurrentInvoiceToSystem(mode);
+    if (mode === 'purchase') {
+        (carts.purchase || []).forEach(it => {
+            const p = products.find(prod => String(prod.code).trim() === String(it.code).trim());
+            if (p && it.avgCost !== undefined) {
+                p.avgCost = it.avgCost;
+            }
+        });
+        saveAll();
+    }
+};
+
+// تحديث جدول المخزن لإظهار عمود متوسط التكلفة وحساب القيمة عليه
+filterInventory = function() {
+    const searchEl = document.getElementById('inventorySearch');
+    const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+
+    const filtered = products.filter(p => {
+        return !query ||
+            String(p.code).toLowerCase().includes(query) ||
+            String(p.name).toLowerCase().includes(query);
+    });
+
+    const tbody = document.getElementById('inventoryBody');
+    if (!tbody) return;
+    tbody.innerHTML = filtered.map(p => {
+        const totalQty = (p.stockMain || 0) + (p.stockSub || 0);
+        const avgCost = getProductAvgCost(p);
+        const totalCost = totalQty * avgCost;
+        return `<tr>
+            <td>${p.code}</td>
+            <td><strong>${p.name}</strong></td>
+            <td>${p.stockMain || 0}</td>
+            <td>${p.stockSub || 0}</td>
+            <td><strong style="color:#1e3a8a;">${totalQty}</strong></td>
+            <td>${(p.buyPrice || 0).toFixed(2)}</td>
+            <td style="color:#0369a1; font-weight:bold;">${avgCost.toFixed(2)}</td>
+            <td>${(p.wholesalePrice || p.sellPrice || 0).toFixed(2)}</td>
+            <td>${(p.sellPrice || 0).toFixed(2)}</td>
+            <td><strong style="color:#16a34a;">${totalCost.toFixed(2)} ج.م</strong></td>
+            <td><button class="btn-primary" onclick="editInventoryItem('${p.code}')"><i class="bi bi-pencil-square"></i> تعديل</button></td>
+            <td><button class="btn-save" onclick="printProductBarcode('${p.code}', '${String(p.name).replace(/'/g, "\\'")}', ${totalQty})"><i class="bi bi-upc-scan"></i> باركود</button></td>
+            <td><button class="btn-clear" onclick="deleteInventoryItem('${p.code}')"><i class="bi bi-trash"></i> حذف</button></td>
+        </tr>`;
+    }).join('');
+};
+
+// ضمان عدم تأثير بضاعة أول المدة على الخزينة أو الأرباح عند إضافتها، وتسميعها فقط عند البيع
+const _prevAddOpeningStockItem = addOpeningStockItem;
+addOpeningStockItem = function() {
+    const code = document.getElementById('opening_code').value.trim() || generateNextProductCode();
+    const qty = parseFloat(document.getElementById('opening_qty').value) || 0;
+    const buyPrice = parseFloat(document.getElementById('opening_buyPrice').value) || 0;
+
+    const prod = products.find(p => String(p.code).trim() === code);
+    const oldQty = prod ? Math.max(0, (prod.stockMain || 0) + (prod.stockSub || 0)) : 0;
+    const oldAvg = prod ? getProductAvgCost(prod) : buyPrice;
+    const newAvgCost = (oldQty + qty) > 0
+        ? ((oldQty * oldAvg) + (qty * buyPrice)) / (oldQty + qty)
+        : buyPrice;
+
+    _prevAddOpeningStockItem();
+
+    const updatedProd = products.find(p => String(p.code).trim() === code);
+    if (updatedProd) {
+        updatedProd.avgCost = newAvgCost;
+        saveAll();
+    }
+};
+
+// حساب ربح المبيعات على أساس متوسط التكلفة (بما فيها بضاعة أول المدة عند بيعها)
+calculateFinancialSummary = function() {
+    recalculateTreasuryFromTransactions();
+    const totalCash = (treasury.cash || 0) + (treasury.vodafone || 0) + (treasury.instapay || 0);
+
+    let grossSales = 0;
+    let saleReturnsTotal = 0;
+    let grossPurchases = 0;
+    let purchaseReturnsTotal = 0;
+    let salesGrossProfit = 0;
+
+    invoices.forEach(inv => {
+        if (inv.type === 'مبيعات') {
+            grossSales += inv.total;
+            inv.items.forEach(it => {
+                const prod = products.find(p => String(p.code).trim() === String(it.code).trim());
+                const unitCost = prod ? getProductAvgCost(prod) : (it.costPrice || 0);
+                salesGrossProfit += it.netTotal - (it.qty * unitCost);
+            });
+        } else if (inv.type === 'مرتجع مبيعات') {
+            saleReturnsTotal += inv.total;
+            inv.items.forEach(it => {
+                const prod = products.find(p => String(p.code).trim() === String(it.code).trim());
+                const unitCost = prod ? getProductAvgCost(prod) : (it.costPrice || 0);
+                salesGrossProfit -= it.netTotal - (it.qty * unitCost);
+            });
+        } else if (inv.type === 'مشتريات') {
+            grossPurchases += inv.total;
+        } else if (inv.type === 'مرتجع مشتريات') {
+            purchaseReturnsTotal += inv.total;
+        }
+    });
+
+    const netSales = grossSales - saleReturnsTotal;
+    const netPurchases = grossPurchases - purchaseReturnsTotal;
+
+    let manualAndSalaryExpenses = 0;
+    let totalDeposits = 0;
+    (treasury.transactions || []).forEach(t => {
+        if (t.type === 'مصروفات' || t.type === 'صرف راتب') {
+            manualAndSalaryExpenses += (parseFloat(t.amount) || 0);
+        } else if (t.type === 'إيداع') {
+            totalDeposits += (parseFloat(t.amount) || 0);
+        }
+    });
+
+    const wasteLoss = (wasteRecords || []).reduce((sum, w) => sum + (w.totalLoss || 0), 0);
+    const totalExpenses = manualAndSalaryExpenses + wasteLoss;
+
+    const actualNetProfit = (netSales + totalDeposits) - netPurchases - totalExpenses;
+
+    return {
+        totalCash,
+        netSales,
+        totalExpenses,
+        salesGrossProfit,
+        actualNetProfit
+    };
+};
+
+// تحديث جداول العملاء والموردين لإضافة زرار التعديل
+const _prevRenderAllWithPartyEdit = renderAll;
+renderAll = function() {
+    _prevRenderAllWithPartyEdit();
+
+    const customers = parties.filter(p => p.type === 'customer');
+    const custBody = document.getElementById('customersBody');
+    if (custBody) {
+        custBody.innerHTML = customers.map(p => `
+            <tr>
+                <td><strong>${p.name}</strong></td>
+                <td>${p.phone}</td>
+                <td><strong>${p.balance.toFixed(2)}</strong></td>
+                <td><button class="btn-save" style="padding:6px 12px;font-size:0.85rem;" onclick="showPartyDetails(${p.id})"><i class="bi bi-folder2-open"></i> فتح الحساب</button></td>
+                <td><button class="btn-primary" onclick="settleParty(${p.id})">تحصيل</button></td>
+                <td><button class="btn-primary" style="background:#0284c7;" onclick="editParty(${p.id})"><i class="bi bi-pencil-square"></i> تعديل</button></td>
+                <td><button class="btn-clear" onclick="deleteParty(${p.id})"><i class="bi bi-trash"></i> حذف</button></td>
+            </tr>`
+        ).join('');
+    }
+
+    const suppliers = parties.filter(p => p.type === 'supplier');
+    const suppBody = document.getElementById('suppliersBody');
+    if (suppBody) {
+        suppBody.innerHTML = suppliers.map(p => `
+            <tr>
+                <td><strong>${p.name}</strong></td>
+                <td>${p.phone}</td>
+                <td><strong>${p.balance.toFixed(2)}</strong></td>
+                <td><button class="btn-save" style="padding:6px 12px;font-size:0.85rem;" onclick="showPartyDetails(${p.id})"><i class="bi bi-folder2-open"></i> فتح الحساب</button></td>
+                <td><button class="btn-primary" onclick="settleParty(${p.id})">سداد</button></td>
+                <td><button class="btn-primary" style="background:#0284c7;" onclick="editParty(${p.id})"><i class="bi bi-pencil-square"></i> تعديل</button></td>
+                <td><button class="btn-clear" onclick="deleteParty(${p.id})"><i class="bi bi-trash"></i> حذف</button></td>
+            </tr>`
+        ).join('');
+    }
+};
+
+renderAll();
+
+
+// --- إصلاح حساب (ربح المبيعات) و (صافي الربح الفعلي) بدقة محاسبية ثابتة ---
+
+// 1. تثبيت سعر التكلفة والربح داخل كل بند في المبيعات ومرتجع المبيعات لحظة إضافته
+const _prevAddEntryToCartFixedProfit = addEntryToCart;
+addEntryToCart = function(mode) {
+    let frozenCost = 0;
+    if (mode === 'sale' || mode === 'saleReturn') {
+        const code = document.getElementById(`${mode}_code`).value.trim();
+        const name = document.getElementById(`${mode}_name`).value.trim();
+        const prod = products.find(p => String(p.code).trim() === code || String(p.name).trim().toLowerCase() === name.toLowerCase());
+
+        if (mode === 'saleReturn') {
+            // في مرتجع المبيعات: نبحث عن آخر فاتورة بيع لهذا الصنف لنأخذ نفس تكلفته وقت البيع، وإلا نأخذ متوسط التكلفة الحالي
+            const partyName = document.getElementById('saleReturnParty') ? document.getElementById('saleReturnParty').value.trim() : '';
+            const lastSaleWithParty = invoices.find(inv => inv.type === 'مبيعات' && inv.partyName === partyName && inv.items.some(it => String(it.code).trim() === code));
+            const lastAnySale = invoices.find(inv => inv.type === 'مبيعات' && inv.items.some(it => String(it.code).trim() === code));
+            const refInv = lastSaleWithParty || lastAnySale;
+
+            if (refInv) {
+                const refItem = refInv.items.find(it => String(it.code).trim() === code);
+                frozenCost = refItem && refItem.costPrice !== undefined ? (parseFloat(refItem.costPrice) || 0) : getProductAvgCost(prod);
+            } else {
+                frozenCost = prod ? getProductAvgCost(prod) : 0;
+            }
+        } else {
+            frozenCost = prod ? getProductAvgCost(prod) : 0;
+        }
+    }
+
+    _prevAddEntryToCartFixedProfit(mode);
+
+    if ((mode === 'sale' || mode === 'saleReturn') && carts[mode] && carts[mode].length > 0) {
+        const lastIdx = carts[mode].length - 1;
+        const addedItem = carts[mode][lastIdx];
+        addedItem.costPrice = frozenCost;
+        addedItem.itemProfit = addedItem.netTotal - (addedItem.qty * frozenCost);
+        syncCurrentInvoiceToSystem(mode);
+    }
+};
+
+// تحديث حساب ربح البند عند تعديل الكمية أو السعر في المبيعات أو مرتجع المبيعات
+const _prevEditCartItemFixedProfit = editCartItem;
+editCartItem = function(mode, index) {
+    _prevEditCartItemFixedProfit(mode, index);
+    if ((mode === 'sale' || mode === 'saleReturn') && carts[mode] && carts[mode][index]) {
+        const it = carts[mode][index];
+        const unitCost = parseFloat(it.costPrice) || 0;
+        it.itemProfit = it.netTotal - (it.qty * unitCost);
+        syncCurrentInvoiceToSystem(mode);
+    }
+};
+
+// 2. تثبيت التكلفة القديمة لأي فواتير سابقة لم يكن محفوظاً بها تكلفة ثابتة حتى لا تتغير مستقبلاً
+(function freezeLegacySalesCosts() {
+    let updated = false;
+    (invoices || []).forEach(inv => {
+        if (inv.type === 'مبيعات' || inv.type === 'مرتجع مبيعات') {
+            (inv.items || []).forEach(it => {
+                if (it.costPrice === undefined || it.itemProfit === undefined) {
+                    const prod = products.find(p => String(p.code).trim() === String(it.code).trim());
+                    const cost = it.costPrice !== undefined ? (parseFloat(it.costPrice) || 0) : getProductAvgCost(prod);
+                    it.costPrice = cost;
+                    it.itemProfit = (parseFloat(it.netTotal) || 0) - ((parseFloat(it.qty) || 0) * cost);
+                    updated = true;
+                }
+            });
+        }
+    });
+    if (updated) {
+        localStorage.setItem('erp_invoices', JSON.stringify(invoices));
+    }
+})();
+
+// 3. إعادة تعريف دالة الحسابات المالية بالقواعد الصارمة المطلوبة
+calculateFinancialSummary = function() {
+    recalculateTreasuryFromTransactions();
+    const totalCash = (treasury.cash || 0) + (treasury.vodafone || 0) + (treasury.instapay || 0);
+
+    let grossSales = 0;
+    let saleReturnsTotal = 0;
+    let salesGrossProfit = 0;
+
+    (invoices || []).forEach(inv => {
+        if (inv.type === 'مبيعات') {
+            grossSales += (parseFloat(inv.total) || 0);
+
+            // جمع ربح كل بند بتكلفته الثابتة المحفوظة لحظة البيع
+            let invItemsProfit = 0;
+            (inv.items || []).forEach(it => {
+                const unitCost = parseFloat(it.costPrice) || 0;
+                const lineProfit = it.itemProfit !== undefined
+                    ? (parseFloat(it.itemProfit) || 0)
+                    : ((parseFloat(it.netTotal) || 0) - ((parseFloat(it.qty) || 0) * unitCost));
+                invItemsProfit += lineProfit;
+            });
+
+            // خصم أي خصم إضافي على إجمالي الفاتورة (نقدي ج.م + نسبة %) من ربح الفاتورة
+            const extraInvDiscount = (parseFloat(inv.invDiscCash) || 0) + (parseFloat(inv.invDiscPctValue) || 0);
+            salesGrossProfit += (invItemsProfit - extraInvDiscount);
+
+        } else if (inv.type === 'مرتجع مبيعات') {
+            saleReturnsTotal += (parseFloat(inv.total) || 0);
+
+            // خصم ربح القطع المرتجعة بنفس تكلفتها وقت البيع
+            let retItemsProfit = 0;
+            (inv.items || []).forEach(it => {
+                const unitCost = parseFloat(it.costPrice) || 0;
+                const lineProfit = it.itemProfit !== undefined
+                    ? (parseFloat(it.itemProfit) || 0)
+                    : ((parseFloat(it.netTotal) || 0) - ((parseFloat(it.qty) || 0) * unitCost));
+                retItemsProfit += lineProfit;
+            });
+
+            const extraRetDiscount = (parseFloat(inv.invDiscCash) || 0) + (parseFloat(inv.invDiscPctValue) || 0);
+            salesGrossProfit -= (retItemsProfit - extraRetDiscount);
+        }
+    });
+
+    const netSales = grossSales - saleReturnsTotal;
+
+    // المصروفات التشغيلية فقط (مصروفات الخزينة + الرواتب + الإهلاك/التالف)
+    // بدون المشتريات أو بضاعة أول المدة أو الإيداعات أو المسحوبات الشخصية
+    let operatingExpenses = 0;
+    (treasury.transactions || []).forEach(t => {
+        if (t.type === 'مصروفات' || t.type === 'صرف راتب') {
+            operatingExpenses += (parseFloat(t.amount) || 0);
+        }
+    });
+
+    const wasteLoss = (wasteRecords || []).reduce((sum, w) => sum + (parseFloat(w.totalLoss) || 0), 0);
+    const totalExpenses = operatingExpenses + wasteLoss;
+
+    // المعادلة الوحيدة لصافي الربح الفعلي = (ربح المبيعات - المصروفات التشغيلية فقط)
+    const actualNetProfit = salesGrossProfit - totalExpenses;
+
+    return {
+        totalCash,
+        netSales,
+        totalExpenses,
+        salesGrossProfit,
+        actualNetProfit
+    };
+};
+
+renderAll();
+
+/////////////////////////////////////////////////////دى بتخلى المشتريات تسمع فى النقديه
+
+// --- خصم المشتريات المدفوعة من إجمالي النقدية (الدرج / فودافون / إنستا) دون التأثير على الأرباح ---
+recalculateTreasuryFromTransactions = function() {
+    let cash = 0;
+    let vodafone = 0;
+    let instapay = 0;
+
+    // الحركات التي تزيد النقدية
+    const inflowTypes = ['وارد مبيعات', 'إيداع', 'تحصيل آجل', 'مرتجع مشتريات'];
+    // الحركات التي تخصم من النقدية (بما فيها صرف المشتريات)
+    const outflowTypes = ['صرف مشتريات', 'مرتجع مبيعات', 'مصروفات', 'صرف', 'سداد آجل', 'سلفة عامل', 'صرف راتب'];
+
+    (treasury.transactions || []).forEach(t => {
+        const amt = parseFloat(t.amount) || 0;
+        let delta = 0;
+        if (inflowTypes.includes(t.type)) delta = amt;
+        else if (outflowTypes.includes(t.type)) delta = -amt;
+
+        if (t.method === 'cash') cash += delta;
+        else if (t.method === 'vodafone') vodafone += delta;
+        else if (t.method === 'instapay') instapay += delta;
+    });
+
+    treasury.cash = cash < 0.005 ? 0 : cash;
+    treasury.vodafone = vodafone < 0.005 ? 0 : vodafone;
+    treasury.instapay = instapay < 0.005 ? 0 : instapay;
+};
+
+saveAll();
+
+// --- تفعيل خصم المشتريات من إجمالي النقدية بدقة (مع التصفير التلقائي فقط عند خلو الجدول) ---
+recalculateTreasuryFromTransactions = function() {
+    let cash = 0;
+    let vodafone = 0;
+    let instapay = 0;
+
+    if (!treasury.transactions || treasury.transactions.length === 0) {
+        treasury.cash = 0;
+        treasury.vodafone = 0;
+        treasury.instapay = 0;
+        return;
+    }
+
+    const inflowTypes = ['وارد مبيعات', 'إيداع', 'تحصيل آجل', 'مرتجع مشتريات'];
+    const outflowTypes = ['صرف مشتريات', 'مرتجع مبيعات', 'مصروفات', 'صرف', 'سداد آجل', 'سلفة عامل', 'صرف راتب'];
+
+    treasury.transactions.forEach(t => {
+        const amt = parseFloat(t.amount) || 0;
+        let delta = 0;
+        if (inflowTypes.includes(t.type)) delta = amt;
+        else if (outflowTypes.includes(t.type)) delta = -amt;
+
+        if (t.method === 'cash') cash += delta;
+        else if (t.method === 'vodafone') vodafone += delta;
+        else if (t.method === 'instapay') instapay += delta;
+    });
+
+    treasury.cash = Math.abs(cash) < 0.005 ? 0 : cash;
+    treasury.vodafone = Math.abs(vodafone) < 0.005 ? 0 : vodafone;
+    treasury.instapay = Math.abs(instapay) < 0.005 ? 0 : instapay;
+};
+
+saveAll();
+
+
+// --- إصلاح طباعة الباركود لإظهار خطوط الباركود ورقم الكود بوضوح تام في كل استيكر ---
+printProductBarcode = function(code, name, defaultQty) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    if (!cleanCode) return alert('⚠️ لا يوجد كود لهذا الصنف!');
+
+    const copiesInput = prompt(`أدخل عدد استيكرات الباركود المطلوب طباعتها للصنف (${cleanName}):`, defaultQty > 0 ? defaultQty : 1);
+    if (copiesInput === null) return;
+    const copies = Math.min(500, Math.max(1, parseInt(copiesInput) || 1));
+
+    // رسم الباركود في SVG مؤقت على الشاشة لضمان توليده بالكامل قبل النسخ
+    let barcodeInnerSvg = '';
+    if (typeof JsBarcode === 'function') {
+        try {
+            const tempSvg = document.createElementNS('http://w3.org', 'svg');
+            JsBarcode(tempSvg, cleanCode, {
+                format: 'CODE128',
+                width: 1.5,
+                height: 28,
+                displayValue: false,
+                margin: 0
+            });
+            barcodeInnerSvg = tempSvg.outerHTML;
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    let stickersHtml = '';
+    for (let i = 0; i < copies; i++) {
+        stickersHtml += `
+            <div style="display:inline-block; width:50mm; height:30mm; border:1px dashed #999; margin:2mm; padding:2mm; text-align:center; vertical-align:top; page-break-inside:avoid; font-family:Tahoma, Arial, sans-serif; box-sizing:border-box;">
+                <div style="font-size:9px; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${COMPANY_INFO.name}</div>
+                <div style="font-size:10px; font-weight:bold; margin:1px 0 2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${cleanName}</div>
+                <div style="display:flex; justify-content:center; align-items:center; overflow:hidden;">${barcodeInnerSvg}</div>
+                <div style="font-size:11px; font-weight:bold; letter-spacing:1.5px; margin-top:1px; color:#000;">${cleanCode}</div>
+            </div>
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `<div style="text-align:center; direction:rtl;">${stickersHtml}</div>`;
+
+    setTimeout(() => window.print(), 100);
+};
+// --- إصلاح ظهور وتشغيل زرار الباركود وزرار الحذف في جدول المشتريات ---
+function printPurchaseRowBarcode(index) {
+    const item = (carts.purchase || [])[index];
+    if (!item) return;
+    printProductBarcode(item.code, item.name, item.qty);
+}
+
+renderCart = function(mode) {
+    if (mode !== 'purchase') {
+        const tbody = document.getElementById(`${mode}ItemsBody`);
+        if (!tbody) return;
+        tbody.innerHTML = (carts[mode] || []).map((item, index) => `
+            <tr>
+                <td>${item.code}</td>
+                <td><strong>${item.name}</strong></td>
+                <td>${item.qty}</td>
+                <td>${item.price.toFixed(2)}</td>
+                <td>${item.discount.toFixed(2)}</td>
+                <td><strong>${item.netTotal.toFixed(2)}</strong></td>
+                <td><button class="btn-primary" style="padding:4px 8px;" onclick="editCartItem('${mode}', ${index})"><i class="bi bi-pencil-square"></i></button></td>
+                <td><button class="btn-clear" style="padding:4px 8px;" onclick="removeCartItem('${mode}', ${index})"><i class="bi bi-trash"></i></button></td>
+            </tr>
+        `).join('');
+        updateFooterTotals();
+        return;
+    }
+
+    const tbody = document.getElementById('purchaseItemsBody');
+    if (!tbody) return;
+    tbody.innerHTML = (carts.purchase || []).map((item, index) => {
+        const prod = products.find(p => String(p.code).trim() === String(item.code).trim());
+        const itemAvg = item.avgCost !== undefined ? item.avgCost : (prod ? getProductAvgCost(prod) : item.buyPrice);
+        return `
+            <tr>
+                <td>${item.code}</td>
+                <td><strong>${item.name}</strong></td>
+                <td>${item.qty}</td>
+                <td>${item.buyPrice.toFixed(2)}</td>
+                <td style="color:#0369a1; font-weight:bold;">${itemAvg.toFixed(2)}</td>
+                <td>${(item.wholesalePrice || item.sellPrice).toFixed(2)}</td>
+                <td>${item.sellPrice.toFixed(2)}</td>
+                <td>${item.discount.toFixed(2)}</td>
+                <td><strong>${item.netTotal.toFixed(2)}</strong></td>
+                <td><button class="btn-primary" style="padding:4px 8px;" onclick="editCartItem('purchase', ${index})"><i class="bi bi-pencil-square"></i></button></td>
+                <td><button class="btn-save" style="padding:4px 8px;" title="طباعة باركود" onclick="printPurchaseRowBarcode(${index})"><i class="bi bi-upc-scan"></i></button></td>
+                <td><button class="btn-clear" style="padding:4px 8px;" onclick="removeCartItem('purchase', ${index})"><i class="bi bi-trash"></i></button></td>
+            </tr>
+        `;
+    }).join('');
+    updateFooterTotals();
+};
+
+renderCart('purchase');
+// //////////////////////////////////////////////////////////////////
+// --- مولد باركود حقيقي (Code 128B) مدمج بالكامل بدون أي مكتبات خارجية أو إنترنت ---
+function generateCode128Svg(text) {
+    const CODE128_PATTERNS = [
+        "11011001100","11001101100","11001100110","10010011000","10010001100","10001001100","10011001000","10011000100","10001100100","11001001000",
+        "11001000100","11000100100","10110011100","10011011100","10011001110","10111001100","10011101100","10011100110","11001110010","11001011100",
+        "11001001110","11011100100","11001110100","11101101110","11101001100","11100101100","11100100110","11101100100","11100110100","11100110010",
+        "11011011000","11011000110","11000110110","10100011000","10001011000","10001000110","10110001000","10001101000","10001100010","11010001000",
+        "11000101000","11000100010","10110111000","10110001110","10001101110","10111011000","10111000110","10001110110","11101110110","11010001110",
+        "11000101110","11011101000","11011100010","11011101110","11101011000","11101000110","11100010110","11101101000","11101100010","11100011010",
+        "11101111010","11001000010","11110001010","10100110000","10100001100","10010110000","10010000110","10000101100","10000100110","10110010000",
+        "10110000100","10011010000","10011000010","10000110100","10000110010","11000010010","11001010000","11110111010","11000010100","10001111010",
+        "10100111100","10010111100","10010011110","10111100100","10011110100","10011110010","11110100100","11110010100","11110010010","11011011110",
+        "11011110110","11110110110","10101111000","10100011110","10001011110","10111101000","10111100010","11110101000","11110100010","10111011110",
+        "10111101110","11101011110","11110101110","11010000100","11010010000","11010011100","1100011101011"
+    ];
+
+    const str = String(text || '').trim();
+    if (!str) return '';
+
+  let codes = new Array(1);
+codes[0] = 104;
+
+    let checksum = 104;
+
+    for (let i = 0; i < str.length; i++) {
+        let charCode = str.charCodeAt(i);
+        let val = (charCode >= 32 && charCode <= 126) ? (charCode - 32) : 16;
+        codes.push(val);
+        checksum += val * (i + 1);
+    }
+
+    codes.push(checksum % 103);
+    codes.push(106); // Stop pattern
+
+    const binary = codes.map(c => CODE128_PATTERNS[c] || '').join('');
+    const barWidth = 1.4;
+    const height = 28;
+    const totalWidth = binary.length * barWidth;
+
+    let rects = '';
+    for (let i = 0; i < binary.length; i++) {
+        if (binary[i] === '1') {
+            rects += `<rect x="${(i * barWidth).toFixed(2)}" y="0" width="${barWidth}" height="${height}" fill="#000"/>`;
+        }
+    }
+
+    return `<svg xmlns="http://w3.org" width="${totalWidth.toFixed(0)}" height="${height}" viewBox="0 0 ${totalWidth.toFixed(2)} ${height}">${rects}</svg>`;
+}
+
+printProductBarcode = function(code, name, defaultQty) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    if (!cleanCode) return alert('⚠️ لا يوجد كود لهذا الصنف!');
+
+    const copiesInput = prompt(`أدخل عدد استيكرات الباركود المطلوب طباعتها للصنف (${cleanName}):`, defaultQty > 0 ? defaultQty : 1);
+    if (copiesInput === null) return;
+    const copies = Math.min(500, Math.max(1, parseInt(copiesInput) || 1));
+
+    const barcodeSvg = generateCode128Svg(cleanCode);
+
+    let stickersHtml = '';
+    for (let i = 0; i < copies; i++) {
+        stickersHtml += `
+            <div style="display:inline-block; width:50mm; height:30mm; border:1px dashed #999; margin:2mm; padding:2mm; text-align:center; vertical-align:top; page-break-inside:avoid; font-family:Tahoma, Arial, sans-serif; box-sizing:border-box;">
+                <div style="font-size:9px; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${COMPANY_INFO.name}</div>
+                <div style="font-size:10px; font-weight:bold; margin:1px 0 2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${cleanName}</div>
+                <div style="display:flex; justify-content:center; align-items:center; overflow:hidden;">${barcodeSvg}</div>
+                <div style="font-size:11px; font-weight:bold; letter-spacing:1.5px; margin-top:1px; color:#000;">${cleanCode}</div>
+            </div>
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `<div style="text-align:center; direction:rtl;">${stickersHtml}</div>`;
+
+    setTimeout(() => window.print(), 100);
+};
+// //////////////////////////////////////
+
+// --- تفعيل (خصم / تنزيل من الفاتورة) و (إضافة / سلفة على الحساب) في العملاء والموردين ---
+function adjustPartyBalance(id, action) {
+    const party = parties.find(p => p.id === id);
+    if (!party) return;
+
+    const isCustomer = party.type === 'customer';
+    const title = action === 'deduct'
+        ? (isCustomer ? `خصم وتنزيل مبلغ من حساب العميل (${party.name})` : `خصم وتنزيل مبلغ من حساب المورد (${party.name})`)
+        : (isCustomer ? `إضافة / سلفة مبلغ على حساب العميل (${party.name})` : `إضافة مبلغ مستحق للمورد (${party.name})`);
+
+    const amount = parseFloat(prompt(`${title}\nالرصيد الحالي: ${party.balance.toFixed(2)} ج.م\n\nأدخل المبلغ:`)) || 0;
+    if (amount <= 0) return;
+
+    let payMethod = null;
+    if (action === 'add') {
+        const methodChoice = prompt(
+            'هل تم صرف/استلام المبلغ من الخزينة؟\n' +
+            '0 = تسجيل على الحساب فقط (بدون خزينة)\n' +
+            '1 = كاش (درج النقدية)\n' +
+            '2 = فودافون كاش\n' +
+            '3 = إنستا باي',
+            '0'
+        );
+        if (methodChoice === null) return;
+        const methodMap = { '1': 'cash', '2': 'vodafone', '3': 'instapay' };
+        payMethod = methodMap[methodChoice.trim()] || null;
+    }
+
+    const defaultNote = action === 'deduct' ? 'خصم وتنزيل من الحساب' : 'سلفة / مبلغ مضاف على الحساب';
+    const noteInput = prompt('اكتب بيان / سبب الحركة:', defaultNote);
+    if (noteInput === null) return;
+    const noteText = noteInput.trim() || defaultNote;
+    const date = new Date().toLocaleDateString('ar-EG');
+
+    if (!party.payments) party.payments = [];
+
+    if (action === 'deduct') {
+        party.balance = (parseFloat(party.balance) || 0) - amount;
+        party.payments.unshift({
+            date,
+            method: 'خصم وتنزيل',
+            amount: amount,
+            entryType: 'discount',
+            note: noteText
+        });
+    } else {
+        party.balance = (parseFloat(party.balance) || 0) + amount;
+        party.payments.unshift({
+            date,
+            method: payMethod || 'إضافة / سلفة',
+            amount: amount,
+            entryType: 'addition',
+            note: noteText
+        });
+
+        if (payMethod) {
+            if (isCustomer) {
+                treasury.transactions.unshift({
+                    date,
+                    type: 'صرف',
+                    method: payMethod,
+                    amount,
+                    note: `${noteText} - للعميل: ${party.name}`
+                });
+            } else {
+                treasury.transactions.unshift({
+                    date,
+                    type: 'إيداع',
+                    method: payMethod,
+                    amount,
+                    note: `${noteText} - من المورد: ${party.name}`
+                });
+            }
+        }
+    }
+
+    saveAll();
+    alert(`✅ تم تحديث حساب "${party.name}" بنجاح!\nالرصيد المتبقي الآن: ${party.balance.toFixed(2)} ج.م`);
+}
+filterPartyStatementByPage = function() {
+    const party = parties.find(p => p.id === currentModalPartyId);
+    if (!party) return;
+
+    const pageSearch = document.getElementById('modalPageSearch') ? document.getElementById('modalPageSearch').value.trim() : '';
+    const itemSearch = document.getElementById('modalItemSearch') ? document.getElementById('modalItemSearch').value.trim().toLowerCase() : '';
+
+    let partyInvoices = invoices.filter(inv => inv.partyName === party.name && inv.partyType === party.type);
+
+    if (pageSearch) {
+        partyInvoices = partyInvoices.filter(inv => String(inv.ledger).trim() === pageSearch);
+    }
+
+    const methodNames = { cash: 'كاش', vodafone: 'فودافون كاش', instapay: 'إنستا باي', credit: 'آجل' };
+
+    let totalMainDeals = 0;
+    let totalReturns = 0;
+    let totalPaid = 0;
+
+    partyInvoices.forEach(inv => {
+        if (itemSearch) {
+            const matchingItemsSum = inv.items
+                .filter(it => String(it.name).toLowerCase().includes(itemSearch) || String(it.code).toLowerCase().includes(itemSearch))
+                .reduce((s, it) => s + it.netTotal, 0);
+            if (inv.type === 'مبيعات' || inv.type === 'مشتريات') totalMainDeals += matchingItemsSum;
+            else totalReturns += matchingItemsSum;
+        } else {
+            if (inv.type === 'مبيعات' || inv.type === 'مشتريات') totalMainDeals += inv.total;
+            else totalReturns += inv.total;
+            totalPaid += inv.paid;
+        }
+    });
+
+    if (!pageSearch && !itemSearch && party.payments) {
+        party.payments.forEach(pay => {
+            const val = Math.abs(parseFloat(pay.amount) || 0);
+            if (pay.entryType === 'discount') {
+                totalMainDeals -= val;
+            } else if (pay.entryType === 'addition' || pay.isAddition) {
+                totalMainDeals += val;
+            } else {
+                totalPaid += val;
+            }
+        });
+    }
+
+    document.getElementById('modalPartyTitle').innerText = `كشف حساب ${party.type === 'customer' ? 'العميل' : 'المورد'}: ${party.name}`;
+    document.getElementById('modalPartyPhone').innerText = `رقم الهاتف: ${party.phone || '-'}`;
+
+    const mainLabel = party.type === 'customer' ? 'صافي المبيعات والسُلف (بعد الخصم)' : 'صافي المشتريات والإضافات (بعد الخصم)';
+    document.getElementById('modalPartySummary').innerHTML = `
+        <span style="color:#1e3a8a;">${mainLabel}: ${totalMainDeals.toFixed(2)} ج.م</span>
+        <span style="color:#ea580c;">إجمالي المرتجعات: ${totalReturns.toFixed(2)} ج.م</span>
+        <span style="color:#16a34a;">إجمالي المسدد: ${totalPaid.toFixed(2)} ج.م</span>
+        <span style="color:#dc2626;">الرصيد المتبقي: ${party.balance.toFixed(2)} ج.م</span>
+    `;
+
+    const itemsSectionTitle = party.type === 'supplier' ? 'البنود والأصناف المشتراة من هذا المورد:' : 'البنود والأصناف المباعة لهذا العميل:';
+    let html = `<h4><i class="bi bi-box-seam"></i> ${itemsSectionTitle} ${pageSearch ? `(فاتورة رقم ${pageSearch})` : ''} ${itemSearch ? `(صنف: ${itemSearch})` : ''}</h4>`;
+
+    let allItemsRows = '';
+    partyInvoices.forEach(inv => {
+        inv.items.forEach(item => {
+            if (itemSearch && !String(item.name).toLowerCase().includes(itemSearch) && !String(item.code).toLowerCase().includes(itemSearch)) {
+                return;
+            }
+            const unitPrice = item.buyPrice !== undefined ? item.buyPrice : (item.price || 0);
+            allItemsRows += `<tr>
+                <td>${inv.date}</td>
+                <td><span style="color:#1e3a8a;font-weight:bold;">${inv.ledger || '1'}</span></td>
+                <td>${inv.type}</td>
+                <td>${item.code || '-'}</td>
+                <td><strong>${item.name}</strong></td>
+                <td>${item.qty}</td>
+                <td>${unitPrice.toFixed(2)}</td>
+                <td>${(item.discount || 0).toFixed(2)}</td>
+                <td><strong>${item.netTotal.toFixed(2)}</strong></td>
+            </tr>`;
+        });
+    });
+
+    if (!allItemsRows) {
+        html += '<p style="color:#64748b; margin-bottom:15px;">لا توجد بنود مسجلة مطابقة للبحث.</p>';
+    } else {
+        html += `<table style="margin-bottom:20px;">
+            <thead>
+                <tr>
+                    <th>التاريخ</th>
+                    <th>الفاتورة</th>
+                    <th>نوع الحركة</th>
+                    <th>الكود</th>
+                    <th>اسم الصنف</th>
+                    <th>الكمية</th>
+                    <th>السعر</th>
+                    <th>الخصم</th>
+                    <th>الصافي</th>
+                </tr>
+            </thead>
+            <tbody>${allItemsRows}</tbody>
+        </table>`;
+    }
+
+    const filteredInvoicesForSummary = itemSearch
+        ? partyInvoices.filter(inv => inv.items.some(it => String(it.name).toLowerCase().includes(itemSearch) || String(it.code).toLowerCase().includes(itemSearch)))
+        : partyInvoices;
+
+    html += `<h4><i class="bi bi-receipt"></i> ملخص الفواتير:</h4>`;
+    if (!filteredInvoicesForSummary.length) {
+        html += '<p style="color:#64748b; margin-bottom:15px;">لا توجد فواتير مطابقة لهذا البحث.</p>';
+    } else {
+        html += `<table style="margin-bottom:18px;">
+            <thead>
+                <tr><th>النوع</th><th>رقم الفاتورة</th><th>التاريخ</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr>
+            </thead><tbody>`;
+        filteredInvoicesForSummary.forEach(inv => {
+            html += `<tr>
+                <td><strong>${inv.type}</strong></td>
+                <td><span style="color:#1e3a8a;font-weight:bold;">${inv.ledger || '1'}</span></td>
+                <td>${inv.date}</td>
+                <td>${inv.total.toFixed(2)}</td>
+                <td>${inv.paid.toFixed(2)}</td>
+                <td style="color:#dc2626;font-weight:bold;">${inv.remaining.toFixed(2)}</td>
+            </tr>`;
+        });
+        html += '</tbody></table>';
+    }
+
+    if (!pageSearch && !itemSearch && party.payments && party.payments.length) {
+        html += '<h4><i class="bi bi-cash-coin"></i> سجل الدفعات والخصومات والسُلف:</h4><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>البيان</th></tr></thead><tbody>';
+        party.payments.forEach(pay => {
+            const absAmt = Math.abs(parseFloat(pay.amount) || 0);
+            const isAdd = pay.entryType === 'addition' || pay.isAddition;
+            const isDisc = pay.entryType === 'discount';
+            const badgeColor = isAdd ? '#dc2626' : (isDisc ? '#ea580c' : '#16a34a');
+            const prefix = isAdd ? '+ ' : '- ';
+            html += `<tr>
+                <td>${pay.date}</td>
+                <td>${methodNames[pay.method] || pay.method}</td>
+                <td style="color:${badgeColor}; font-weight:bold;">${prefix}${absAmt.toFixed(2)} ج.م</td>
+                <td>${pay.note || '-'}</td>
+            </tr>`;
+        });
+        html += '</tbody></table>';
+    }
+
+    document.getElementById('modalPartyDetails').innerHTML = html;
+};
+const _prevRenderAllPartyButtons = renderAll;
+renderAll = function() {
+    _prevRenderAllPartyButtons();
+
+    const customers = parties.filter(p => p.type === 'customer');
+    const custBody = document.getElementById('customersBody');
+    if (custBody) {
+        custBody.innerHTML = customers.map(p => `
+            <tr>
+                <td><strong>${p.name}</strong></td>
+                <td>${p.phone}</td>
+                <td><strong>${p.balance.toFixed(2)}</strong></td>
+                <td><button class="btn-save" style="padding:6px 10px;font-size:0.85rem;" onclick="showPartyDetails(${p.id})"><i class="bi bi-folder2-open"></i> فتح الحساب</button></td>
+                <td>
+                    <div style="display:flex; gap:5px; justify-content:center; flex-wrap:wrap;">
+                        <button class="btn-primary" style="padding:5px 8px; font-size:0.8rem;" onclick="settleParty(${p.id})">تحصيل</button>
+                        <button class="btn-save" style="padding:5px 8px; font-size:0.8rem; background:#ea580c;" onclick="adjustPartyBalance(${p.id}, 'deduct')">- خصم</button>
+                        <button class="btn-primary" style="padding:5px 8px; font-size:0.8rem; background:#1e3a8a;" onclick="adjustPartyBalance(${p.id}, 'add')">+ سلفة / إضافة</button>
+                    </div>
+                </td>
+                <td><button class="btn-primary" style="background:#0284c7; padding:5px 9px; font-size:0.82rem;" onclick="editParty(${p.id})"><i class="bi bi-pencil-square"></i> تعديل</button></td>
+                <td><button class="btn-clear" style="padding:5px 9px; font-size:0.82rem;" onclick="deleteParty(${p.id})"><i class="bi bi-trash"></i> حذف</button></td>
+            </tr>`
+        ).join('');
+    }
+
+    const suppliers = parties.filter(p => p.type === 'supplier');
+    const suppBody = document.getElementById('suppliersBody');
+    if (suppBody) {
+        suppBody.innerHTML = suppliers.map(p => `
+            <tr>
+                <td><strong>${p.name}</strong></td>
+                <td>${p.phone}</td>
+                <td><strong>${p.balance.toFixed(2)}</strong></td>
+                <td><button class="btn-save" style="padding:6px 10px;font-size:0.85rem;" onclick="showPartyDetails(${p.id})"><i class="bi bi-folder2-open"></i> فتح الحساب</button></td>
+                <td>
+                    <div style="display:flex; gap:5px; justify-content:center; flex-wrap:wrap;">
+                        <button class="btn-primary" style="padding:5px 8px; font-size:0.8rem;" onclick="settleParty(${p.id})">سداد</button>
+                        <button class="btn-save" style="padding:5px 8px; font-size:0.8rem; background:#ea580c;" onclick="adjustPartyBalance(${p.id}, 'deduct')">- خصم</button>
+                        <button class="btn-primary" style="padding:5px 8px; font-size:0.8rem; background:#1e3a8a;" onclick="adjustPartyBalance(${p.id}, 'add')">+ إضافة مبلغ</button>
+                    </div>
+                </td>
+                <td><button class="btn-primary" style="background:#0284c7; padding:5px 9px; font-size:0.82rem;" onclick="editParty(${p.id})"><i class="bi bi-pencil-square"></i> تعديل</button></td>
+                <td><button class="btn-clear" style="padding:5px 9px; font-size:0.82rem;" onclick="deleteParty(${p.id})"><i class="bi bi-trash"></i> حذف</button></td>
+            </tr>`
+        ).join('');
+    }
+};
+
+renderAll();
+
 
