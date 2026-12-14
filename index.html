@@ -80,6 +80,17 @@
                         <label>المدفوع</label>
                         <input type="number" id="purchasePaid" placeholder="المبلغ المدفوع" oninput="handlePaidInputChange('purchase')">
                     </div>
+
+                    <div class="field-group" style="max-width: 115px;">
+                        <label>خصم فاتورة (ج.م)</label>
+                        <input type="number" id="purchaseInvDiscCash" value="0" min="0" oninput="handleInvoiceDiscountChange('purchase')">
+                    </div>
+                    <div class="field-group" style="max-width: 105px;">
+                        <label>خصم فاتورة (%)</label>
+                        <input type="number" id="purchaseInvDiscPct" value="0" min="0" max="100" oninput="handleInvoiceDiscountChange('purchase')">
+                    </div>
+
+
                 </div>
             </div>
 
@@ -180,6 +191,17 @@
                         <label>المدفوع</label>
                         <input type="number" id="salePaid" placeholder="المبلغ المدفوع" oninput="handlePaidInputChange('sale')">
                     </div>
+
+                    <div class="field-group" style="max-width: 115px;">
+                        <label>خصم فاتورة (ج.م)</label>
+                        <input type="number" id="saleInvDiscCash" value="0" min="0" oninput="handleInvoiceDiscountChange('sale')">
+                    </div>
+                    <div class="field-group" style="max-width: 105px;">
+                        <label>خصم فاتورة (%)</label>
+                        <input type="number" id="saleInvDiscPct" value="0" min="0" max="100" oninput="handleInvoiceDiscountChange('sale')">
+                    </div>
+
+
                     <div class="field-group" style="max-width: 185px;">
                         <label>تكلفة القطعة (سري)</label>
                         <div style="display:flex; gap:4px; align-items:center;">
@@ -272,6 +294,15 @@
                         <label>المدفوع</label>
                         <input type="number" id="saleReturnPaid" placeholder="المبلغ المدفوع" oninput="handlePaidInputChange('saleReturn')">
                     </div>
+                                        <div class="field-group" style="max-width: 115px;">
+                        <label>خصم فاتورة (ج.م)</label>
+                        <input type="number" id="saleReturnInvDiscCash" value="0" min="0" oninput="handleInvoiceDiscountChange('saleReturn')">
+                    </div>
+                    <div class="field-group" style="max-width: 105px;">
+                        <label>خصم فاتورة (%)</label>
+                        <input type="number" id="saleReturnInvDiscPct" value="0" min="0" max="100" oninput="handleInvoiceDiscountChange('saleReturn')">
+                    </div>
+
                 </div>
             </div>
 
@@ -356,6 +387,17 @@
                         <label>المدفوع</label>
                         <input type="number" id="purchaseReturnPaid" placeholder="المبلغ المسترد" oninput="handlePaidInputChange('purchaseReturn')">
                     </div>
+
+                    <div class="field-group" style="max-width: 115px;">
+                        <label>خصم فاتورة (ج.م)</label>
+                        <input type="number" id="purchaseReturnInvDiscCash" value="0" min="0" oninput="handleInvoiceDiscountChange('purchaseReturn')">
+                    </div>
+                    <div class="field-group" style="max-width: 105px;">
+                        <label>خصم فاتورة (%)</label>
+                        <input type="number" id="purchaseReturnInvDiscPct" value="0" min="0" max="100" oninput="handleInvoiceDiscountChange('purchaseReturn')">
+                    </div>
+
+
                 </div>
             </div>
 
