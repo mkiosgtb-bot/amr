@@ -2239,3 +2239,21 @@ renderAll = function() {
 
 renderTreasuryTableOnly();
 
+
+// --- تشغيل قائمة الموبايل (زرار الـ 3 شرط) ---
+function toggleMobileNav() {
+    const nav = document.getElementById('mainNavTabs');
+    const btn = document.getElementById('mobileMenuBtn');
+    if (nav) nav.classList.toggle('mobile-open');
+    if (btn) btn.classList.toggle('active');
+}
+
+const _originalOpenTab = openTab;
+openTab = function(tabId, btn) {
+    _originalOpenTab(tabId, btn);
+    const nav = document.getElementById('mainNavTabs');
+    const menuBtn = document.getElementById('mobileMenuBtn');
+    if (nav) nav.classList.remove('mobile-open');
+    if (menuBtn) menuBtn.classList.remove('active');
+};
+
