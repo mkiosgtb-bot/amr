@@ -6,42 +6,90 @@
 }
 
 body {
-    background-color: #eef2f6;
+    background-color: #f1f5f9;
     color: #1e293b;
     padding-bottom: 95px;
     overflow-x: hidden;
 }
 
-/* الشريط العلوي */
+/* الشريط العلوي المتطور */
 .top-bar {
-    background: linear-gradient(135deg, #0f172a, #1e3a8a);
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
     color: #fff;
     padding: 12px 20px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15);
+    gap: 12px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.2);
+    position: sticky;
+    top: 0;
+    z-index: 500;
+}
+
+.header-main-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
 }
 
 .brand {
-    font-size: 1.2rem;
-    font-weight: bold;
+    font-size: 1.22rem;
+    font-weight: 800;
     display: flex;
     align-items: center;
     gap: 8px;
+    letter-spacing: 0.3px;
+}
+
+/* زرار الـ 3 شرط للموبايل */
+.mobile-menu-btn {
+    display: none;
+    flex-direction: column;
+    justify-content: space-between;
+    width: 38px;
+    height: 34px;
+    padding: 8px 7px;
+    background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.mobile-menu-btn span {
+    display: block;
+    width: 100%;
+    height: 3px;
+    background-color: #ffffff;
+    border-radius: 3px;
+    transition: all 0.25s ease;
+}
+
+.mobile-menu-btn.active span:nth-child(1) {
+    transform: translateY(7.5px) rotate(45deg);
+}
+
+.mobile-menu-btn.active span:nth-child(2) {
+    opacity: 0;
+}
+
+.mobile-menu-btn.active span:nth-child(3) {
+    transform: translateY(-7.5px) rotate(-45deg);
 }
 
 .tabs {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
+    flex: 1;
+    justify-content: center;
 }
 
 .tab-btn {
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     color: #e2e8f0;
     padding: 8px 12px;
     border-radius: 8px;
@@ -49,17 +97,22 @@ body {
     font-size: 0.88rem;
     display: flex;
     align-items: center;
-    gap: 5px;
-    transition: 0.2s;
+    gap: 6px;
+    transition: all 0.2s ease;
     white-space: nowrap;
 }
 
-.tab-btn:hover,
+.tab-btn:hover {
+    background: rgba(59, 130, 246, 0.4);
+    color: #fff;
+}
+
 .tab-btn.active {
     background: #3b82f6;
     color: #fff;
-    border-color: #60a5fa;
+    border-color: #93c5fd;
     font-weight: bold;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.45);
 }
 
 .backup-actions {
@@ -71,19 +124,28 @@ body {
 .backup-actions button,
 .import-btn {
     background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.2);
     color: #fff;
     padding: 7px 12px;
-    border-radius: 6px;
+    border-radius: 8px;
     cursor: pointer;
     font-size: 0.85rem;
     display: flex;
     align-items: center;
     gap: 5px;
+    transition: 0.2s;
 }
 
-/* الحاوية بعرض الشاشة الكامل */
+.backup-actions button:hover,
+.import-btn:hover {
+    background: rgba(255, 255, 255, 0.28);
+}
+
+/* الحاوية الرئيسية */
 .container-fluid {
     width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
     padding: 16px 20px;
 }
 
@@ -91,12 +153,19 @@ body {
     display: none;
     background: #fff;
     padding: 20px;
-    border-radius: 12px;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
+    border-radius: 14px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    border: 1px solid #e2e8f0;
 }
 
 .tab-content.active {
     display: block;
+    animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 .section-header {
@@ -113,7 +182,7 @@ body {
 .section-header h2,
 .section-header h3 {
     color: #0f172a;
-    font-size: 1.25rem;
+    font-size: 1.2rem;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -134,18 +203,18 @@ body {
 
 .field-group label {
     font-size: 0.8rem;
-    font-weight: bold;
+    font-weight: 700;
     color: #475569;
 }
 
-/* شريط الإدخال السريع المتدرج */
+/* شريط الإدخال السريع */
 .quick-entry-bar {
     display: flex;
     gap: 10px;
     background: #f8fafc;
     border: 2px solid #3b82f6;
     padding: 14px;
-    border-radius: 10px;
+    border-radius: 12px;
     margin-bottom: 18px;
     align-items: flex-end;
     flex-wrap: wrap;
@@ -181,19 +250,26 @@ body {
 
 .entry-item label {
     font-size: 0.82rem;
-    font-weight: bold;
+    font-weight: 700;
     color: #1e293b;
 }
 
 .entry-item input,
-.entry-item select {
-    padding: 9px 10px;
+.entry-item select,
+input,
+select {
+    padding: 9px 11px;
     border: 1px solid #cbd5e1;
-    border-radius: 6px;
+    border-radius: 8px;
     font-size: 0.95rem;
     font-weight: 600;
+    background: #fff;
+    transition: all 0.15s ease;
+}
+
+.entry-item input,
+.entry-item select {
     width: 100%;
-    transition: 0.15s;
 }
 
 .entry-item input[readonly] {
@@ -202,10 +278,12 @@ body {
     cursor: not-allowed;
 }
 
-.entry-item input:focus {
+.entry-item input:focus,
+input:focus,
+select:focus {
     outline: none;
     border-color: #2563eb;
-    background: #fef9c3;
+    background: #fefce8;
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
@@ -213,13 +291,13 @@ body {
     background: #1e3a8a;
     color: #fff;
     padding: 10px 18px;
-    border-radius: 6px;
-    height: 40px;
+    border-radius: 8px;
+    height: 41px;
     font-weight: bold;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 6px;
 }
 
 .btn-save-entry {
@@ -227,31 +305,24 @@ body {
     color: #fff;
 }
 
-/* النماذج وحقول الإدخال */
 .form-row {
     display: flex;
     gap: 10px;
     margin: 15px 0;
     flex-wrap: wrap;
 }
-
-input,
-select {
-    padding: 9px 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    font-size: 0.95rem;
-}
 /* الجداول */
 table {
     width: 100%;
     border-collapse: collapse;
     margin-top: 8px;
+    border-radius: 8px;
+    overflow: hidden;
 }
 
 th,
 td {
-    padding: 10px 8px;
+    padding: 11px 8px;
     text-align: center;
     border-bottom: 1px solid #e2e8f0;
     font-size: 0.92rem;
@@ -260,7 +331,7 @@ td {
 th {
     background: #1e293b;
     color: #fff;
-    font-weight: 600;
+    font-weight: 700;
     white-space: nowrap;
 }
 
@@ -272,14 +343,19 @@ tr:hover {
 button {
     cursor: pointer;
     border: none;
-    border-radius: 6px;
+    border-radius: 8px;
     padding: 8px 14px;
     font-weight: bold;
-    transition: 0.15s;
+    transition: all 0.15s ease;
 }
 
 button:hover {
     opacity: 0.92;
+    transform: translateY(-1px);
+}
+
+button:active {
+    transform: translateY(0);
 }
 
 .btn-primary {
@@ -317,10 +393,10 @@ button:hover {
 
 .card {
     padding: 18px 14px;
-    border-radius: 10px;
+    border-radius: 12px;
     color: #fff;
     text-align: center;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
     position: relative;
 }
 
@@ -334,7 +410,7 @@ button:hover {
 
 .card p {
     font-size: 1.5rem;
-    font-weight: bold;
+    font-weight: 800;
     margin-top: 8px;
 }
 
@@ -403,7 +479,7 @@ button:hover {
     align-items: center;
     flex-wrap: wrap;
     gap: 10px;
-    box-shadow: 0 -3px 12px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.22);
     z-index: 100;
 }
 
@@ -429,7 +505,8 @@ button:hover {
     display: none;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: rgba(15, 23, 42, 0.65);
+    backdrop-filter: blur(2px);
     justify-content: center;
     align-items: center;
     z-index: 999;
@@ -439,12 +516,13 @@ button:hover {
 .modal-content {
     background: #fff;
     padding: 20px;
-    border-radius: 10px;
+    border-radius: 14px;
     width: 95%;
     max-width: 900px;
     max-height: 88vh;
     overflow-y: auto;
     position: relative;
+    box-shadow: 0 15px 35px rgba(0, 0, 0, 0.25);
 }
 
 .modal-content h3 {
@@ -463,41 +541,66 @@ button:hover {
 }
 
 /* ==========================================
-   تناسق كامل للموبايل والتابلت (Responsive)
+   تناسق احترافي للموبايل مع قائمة الـ 3 شرط
    ========================================== */
-@media (max-width: 768px) {
+@media (max-width: 900px) {
     body {
-        padding-bottom: 135px;
+        padding-bottom: 130px;
     }
 
     .top-bar {
-        padding: 10px 12px;
+        padding: 10px 14px;
         flex-direction: column;
         align-items: stretch;
+        gap: 0;
+    }
+
+    .header-main-row {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .mobile-menu-btn {
+        display: flex;
     }
 
     .brand {
-        justify-content: center;
-        font-size: 1.1rem;
+        font-size: 1.05rem;
     }
 
+    .backup-actions button,
+    .import-btn {
+        padding: 6px 10px;
+        font-size: 0.8rem;
+    }
+
+    /* قائمة التبويبات المنسدلة عند الضغط على الـ 3 شرط */
     .tabs {
-        display: flex;
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        padding-bottom: 6px;
+        display: none;
+        flex-direction: column;
+        width: 100%;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.15);
         gap: 6px;
-        -webkit-overflow-scrolling: touch;
+    }
+
+    .tabs.mobile-open {
+        display: flex;
+        animation: slideDown 0.2s ease;
+    }
+
+    @keyframes slideDown {
+        from { opacity: 0; transform: translateY(-6px); }
+        to { opacity: 1; transform: translateY(0); }
     }
 
     .tab-btn {
-        flex: 0 0 auto;
-        padding: 7px 11px;
-        font-size: 0.82rem;
-    }
-
-    .backup-actions {
-        justify-content: center;
+        width: 100%;
+        justify-content: flex-start;
+        padding: 11px 14px;
+        font-size: 0.95rem;
+        border-radius: 8px;
     }
 
     .container-fluid {
@@ -506,7 +609,7 @@ button:hover {
 
     .tab-content {
         padding: 12px;
-        overflow-x: auto;
+        border-radius: 12px;
     }
 
     .section-header {
@@ -612,11 +715,12 @@ button:hover {
 
     .footer-actions button {
         flex: 1;
-        padding: 9px;
+        padding: 10px;
     }
 
     .modal-content {
         padding: 14px;
+        padding-top: 44px;
         width: 98%;
     }
 }
@@ -652,3 +756,4 @@ button:hover {
         display: none !important;
     }
 }
+
