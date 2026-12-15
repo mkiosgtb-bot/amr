@@ -2,7 +2,7 @@
 const COMPANY_INFO = {
     name: "مكتبه حمدى",
     owner: "أ/  حمدى",
-    phone: "01028818870"
+    phone: "01028818870 / 01222509502"
 };
 
 let products = JSON.parse(localStorage.getItem('erp_products')) || [];
