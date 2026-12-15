@@ -1,8 +1,8 @@
 // --- بيانات الشركة للطباعة ---
 const COMPANY_INFO = {
-    name: "شركة النور للتجارة والتوريدات",
-    owner: "أ/ محمد أحمد",
-    phone: "01000000000"
+    name: "مكتبه حمدى",
+    owner: "أ/  حمدى",
+    phone: "01028818870"
 };
 
 let products = JSON.parse(localStorage.getItem('erp_products')) || [];
