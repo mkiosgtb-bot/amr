@@ -4062,3 +4062,536 @@ renderAll = function() {
 renderAll();
 
 
+// --- إصلاح الطباعة (منع الورقة الفاضية + تكبير الفاتورة + ضبط استيكر طابعة الباركود) ---
+
+// 1. حقن ستايل طباعة نظيف يمنع الورقة الفاضية تماماً
+(function installPrecisionPrintStyles() {
+    const oldStyle = document.getElementById('precisionPrintStyle');
+    if (oldStyle) oldStyle.remove();
+
+    const style = document.createElement('style');
+    style.id = 'precisionPrintStyle';
+    style.innerHTML = `
+        @media screen {
+            #printArea {
+                display: none !important;
+            }
+        }
+        @media print {
+            html, body {
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #fff !important;
+                height: auto !important;
+                overflow: visible !important;
+            }
+            body > *:not(#printArea) {
+                display: none !important;
+            }
+            #printArea {
+                display: block !important;
+                position: static !important;
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                direction: rtl !important;
+                visibility: visible !important;
+            }
+            #printArea * {
+                visibility: visible !important;
+            }
+        }
+    `;
+    document.head.appendChild(style);
+})();
+
+// دالة لتحديد مقاس الورقة (@page) حسب نوع الطباعة (فاتورة عادية أو استيكر باركود)
+function setDynamicPageRule(cssRule) {
+    let pageStyle = document.getElementById('dynamicPrintPageRule');
+    if (!pageStyle) {
+        pageStyle = document.createElement('style');
+        pageStyle.id = 'dynamicPrintPageRule';
+        document.head.appendChild(pageStyle);
+    }
+    pageStyle.innerHTML = `@media print { ${cssRule} }`;
+}
+
+// 2. تكبير طباعة الفاتورة ووضع الإجمالي في الآخر بخط كبير وواضح
+printCurrentInvoice = function() {
+    const mode = tabToMode[currentTab];
+    if (!mode) return alert('⚠️ افتح تبويب فاتورة للطباعة!');
+    const items = carts[mode] || [];
+    if (!items.length) return alert('⚠️ الفاتورة فارغة!');
+
+    // ضبط مقاس الورقة لطباعة الفاتورة العادية
+    setDynamicPageRule(`
+        @page { size: auto; margin: 10mm; }
+    `);
+
+    const titleMap = {
+        sale: 'فاتورة مبيعات',
+        purchase: 'فاتورة مشتريات',
+        saleReturn: 'إشعار مرتجع مبيعات',
+        purchaseReturn: 'إشعار مرتجع مشتريات'
+    };
+    const partyName = document.getElementById(`${mode}Party`).value.trim() || 'نقدي';
+    const ledger = document.getElementById(`${mode}Ledger`).value.trim() || '1';
+    const paySelect = document.getElementById(`${mode}Payment`);
+    const paymentText = paySelect.options[paySelect.selectedIndex].text;
+
+    const { itemsSubtotal, invDiscCash, invDiscPct, invDiscPctValue, finalNetTotal } = getInvoiceDiscountDetails(mode);
+
+    const rowsHtml = items.map((i, idx) => {
+        const price = mode === 'purchase' ? i.buyPrice : i.price;
+        return `<tr>
+            <td style="border:1.5px solid #000; padding:10px 6px; font-size:16px;">${idx + 1}</td>
+            <td style="border:1.5px solid #000; padding:10px 8px; font-size:17px; font-weight:bold; text-align:right;">${i.name}</td>
+            <td style="border:1.5px solid #000; padding:10px 6px; font-size:17px; font-weight:bold;">${i.qty}</td>
+            <td style="border:1.5px solid #000; padding:10px 6px; font-size:16px;">${price.toFixed(2)}</td>
+            <td style="border:1.5px solid #000; padding:10px 6px; font-size:16px;">${(i.discount || 0).toFixed(2)}</td>
+            <td style="border:1.5px solid #000; padding:10px 6px; font-size:17px; font-weight:bold;">${i.netTotal.toFixed(2)}</td>
+        </tr>`;
+    }).join('');
+
+    let totalsBlockHtml = `
+        <div style="margin-top: 18px; border: 2px solid #000; border-radius: 8px; padding: 14px 18px; background: #f8fafc; page-break-inside: avoid;">
+    `;
+
+    if (invDiscCash > 0 || invDiscPct > 0) {
+        totalsBlockHtml += `
+            <div style="display:flex; justify-content:space-between; font-size:17px; margin-bottom:6px;">
+                <span>إجمالي الأصناف:</span>
+                <strong>${itemsSubtotal.toFixed(2)} ج.م</strong>
+            </div>
+        `;
+        if (invDiscCash > 0) {
+            totalsBlockHtml += `
+                <div style="display:flex; justify-content:space-between; font-size:17px; margin-bottom:6px; color:#b91c1c;">
+                    <span>خصم إضافي نقدي:</span>
+                    <strong>-${invDiscCash.toFixed(2)} ج.م</strong>
+                </div>
+            `;
+        }
+        if (invDiscPct > 0) {
+            totalsBlockHtml += `
+                <div style="display:flex; justify-content:space-between; font-size:17px; margin-bottom:8px; color:#b91c1c;">
+                    <span>خصم إضافي نسبة (${invDiscPct}%):</span>
+                    <strong>-${invDiscPctValue.toFixed(2)} ج.م</strong>
+                </div>
+            `;
+        }
+        totalsBlockHtml += `<hr style="border:none; border-top:1.5px solid #000; margin:8px 0;">`;
+    }
+
+    totalsBlockHtml += `
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:22px; font-weight:900;">
+                <span>الإجمالي الصافي النهائي:</span>
+                <span>${finalNetTotal.toFixed(2)} ج.م</span>
+            </div>
+        </div>
+    `;
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `
+        <div style="width:100%; font-family:Tahoma, Arial, sans-serif; color:#000; padding: 4mm;">
+            <div style="text-align:center; border-bottom: 2.5px solid #000; padding-bottom: 10px; margin-bottom: 14px;">
+                <h1 style="margin:0; font-size: 26px; font-weight: 900;">${COMPANY_INFO.name}</h1>
+                <p style="margin:5px 0 0 0; font-size: 16px;">إدارة: <strong>${COMPANY_INFO.owner}</strong> | تليفون: <strong>${COMPANY_INFO.phone}</strong></p>
+            </div>
+
+            <div style="text-align:center; margin-bottom:14px;">
+                <h2 style="margin:0 0 8px 0; font-size:22px; text-decoration:underline;">${titleMap[mode]}</h2>
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; font-size:16px; background:#f1f5f9; padding:8px 12px; border:1px solid #000; border-radius:6px;">
+                    <span>رقم الفاتورة: <strong>${ledger}</strong></span>
+                    <span>الطرف: <strong>${partyName}</strong></span>
+                    <span>الدفع: <strong>${paymentText}</strong></span>
+                    <span>التاريخ: <strong>${new Date().toLocaleDateString('ar-EG')}</strong></span>
+                </div>
+            </div>
+
+            <table style="width:100%; border-collapse:collapse; text-align:center;">
+                <thead>
+                    <tr style="background:#e2e8f0;">
+                        <th style="border:1.5px solid #000; padding:10px 6px; font-size:16px; width:40px;">م</th>
+                        <th style="border:1.5px solid #000; padding:10px 8px; font-size:17px;">الصنف</th>
+                        <th style="border:1.5px solid #000; padding:10px 6px; font-size:16px;">الكمية</th>
+                        <th style="border:1.5px solid #000; padding:10px 6px; font-size:16px;">السعر</th>
+                        <th style="border:1.5px solid #000; padding:10px 6px; font-size:16px;">الخصم</th>
+                        <th style="border:1.5px solid #000; padding:10px 6px; font-size:17px;">الصافي</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+
+            ${totalsBlockHtml}
+        </div>
+    `;
+
+    setTimeout(() => window.print(), 100);
+};
+
+// 3. طباعة الباركود بمقاس استيكر طابعة الباركود الحرارية (50mm × 30mm - استيكر لكل ملصق)
+printProductBarcode = function(code, name, defaultQty) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    if (!cleanCode) return alert('⚠️ لا يوجد كود لهذا الصنف!');
+
+    const copiesInput = prompt(`أدخل عدد استيكرات الباركود المطلوب طباعتها للصنف (${cleanName}):`, defaultQty > 0 ? defaultQty : 1);
+    if (copiesInput === null) return;
+    const copies = Math.min(500, Math.max(1, parseInt(copiesInput) || 1));
+
+    // ضبط مقاس الصفحة لطابعة استيكرات الباركود (50mm عرض × 30mm ارتفاع بدون هوامش)
+    setDynamicPageRule(`
+        @page { size: 50mm 30mm; margin: 0 !important; }
+    `);
+
+    const barcodeSvg = generateCode128Svg(cleanCode);
+
+    let stickersHtml = '';
+    for (let i = 0; i < copies; i++) {
+        stickersHtml += `
+            <div style="width:50mm; height:30mm; padding:1.5mm 2mm; text-align:center; box-sizing:border-box; display:flex; flex-direction:column; justify-content:center; align-items:center; page-break-after:always; break-after:page; overflow:hidden; font-family:Tahoma, Arial, sans-serif; color:#000;">
+                <div style="font-size:8.5px; font-weight:bold; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2;">${COMPANY_INFO.name}</div>
+                <div style="font-size:10px; font-weight:bold; width:100%; margin:1px 0 2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2;">${cleanName}</div>
+                <div style="max-width:46mm; overflow:hidden; display:flex; justify-content:center; align-items:center;">${barcodeSvg}</div>
+                <div style="font-size:11px; font-weight:900; letter-spacing:1.5px; margin-top:1px; line-height:1.1;">${cleanCode}</div>
+            </div>
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `<div style="margin:0; padding:0; direction:rtl;">${stickersHtml}</div>`;
+
+    setTimeout(() => window.print(), 100);
+};
+// --- طباعة استيكر الباركود مباشرة على Xprinter وأي طابعة باركود بدون خطوات إضافية ---
+printProductBarcode = function(code, name, defaultQty) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    if (!cleanCode) return alert('⚠️ لا يوجد كود لهذا الصنف!');
+
+    const copiesInput = prompt(
+        `عدد استيكرات الباركود للصنف (${cleanName}):`,
+        defaultQty > 0 ? defaultQty : 1
+    );
+    if (copiesInput === null) return;
+    const copies = Math.min(500, Math.max(1, parseInt(copiesInput) || 1));
+
+    // مقاس الاستيكر القياسي لـ Xprinter وطابعات الباركود الحرارية
+    setDynamicPageRule(`@page { size: 50mm 30mm; margin: 0 !important; }`);
+
+    let barcodeSvg = generateCode128Svg(cleanCode);
+    barcodeSvg = barcodeSvg.replace('<svg ', '<svg style="width:94%; max-width:94%; height:auto; max-height:14mm;" ');
+
+    let stickersHtml = '';
+    for (let i = 0; i < copies; i++) {
+        const pageBreak = (i < copies - 1) ? 'page-break-after:always; break-after:page;' : '';
+        stickersHtml += `
+            <div style="width:50mm; height:30mm; padding:1mm 1.5mm; text-align:center; box-sizing:border-box; display:flex; flex-direction:column; justify-content:center; align-items:center; ${pageBreak} overflow:hidden; font-family:Tahoma, Arial, sans-serif; color:#000;">
+                <div style="font-size:8.5px; font-weight:bold; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.15;">${COMPANY_INFO.name}</div>
+                <div style="font-size:10px; font-weight:bold; width:100%; margin:1px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.15;">${cleanName}</div>
+                <div style="width:100%; display:flex; justify-content:center; align-items:center;">${barcodeSvg}</div>
+                <div style="font-size:11px; font-weight:900; letter-spacing:1.2px; margin-top:1px; line-height:1.1;">${cleanCode}</div>
+            </div>
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `<div style="margin:0; padding:0; direction:rtl;">${stickersHtml}</div>`;
+
+    setTimeout(() => window.print(), 80);
+};
+
+// --- 1. طباعة الفواتير: جدول بنود كبير جداً وواضح + ورقة واحدة أو أكثر تلقائياً حسب عدد البنود ---
+printCurrentInvoice = function() {
+    const mode = tabToMode[currentTab];
+    if (!mode) return alert('⚠️ افتح تبويب فاتورة للطباعة!');
+    const items = carts[mode] || [];
+    if (!items.length) return alert('⚠️ الفاتورة فارغة!');
+
+    // ضبط مقاس الورقة لماكينة الطباعة العادية (A4) مع تقسيم الصفحات تلقائياً حسب عدد البنود فقط
+    setDynamicPageRule(`
+        @page { size: A4 portrait; margin: 8mm; }
+        #invoicePrintTable { width: 100% !important; border-collapse: collapse !important; table-layout: auto !important; }
+        #invoicePrintTable thead { display: table-header-group !important; }
+        #invoicePrintTable tr { page-break-inside: avoid !important; break-inside: avoid !important; }
+    `);
+
+    const titleMap = {
+        sale: 'فاتورة مبيعات',
+        purchase: 'فاتورة مشتريات',
+        saleReturn: 'إشعار مرتجع مبيعات',
+        purchaseReturn: 'إشعار مرتجع مشتريات'
+    };
+    const partyName = document.getElementById(`${mode}Party`).value.trim() || 'نقدي';
+    const ledger = document.getElementById(`${mode}Ledger`).value.trim() || '1';
+    const paySelect = document.getElementById(`${mode}Payment`);
+    const paymentText = paySelect.options[paySelect.selectedIndex].text;
+
+    const { itemsSubtotal, invDiscCash, invDiscPct, invDiscPctValue, finalNetTotal } = getInvoiceDiscountDetails(mode);
+
+    const rowsHtml = items.map((i, idx) => {
+        const price = mode === 'purchase' ? i.buyPrice : i.price;
+        return `
+            <tr>
+                <td style="border:2px solid #000; padding:12px 6px; font-size:18px; font-weight:bold;">${idx + 1}</td>
+                <td style="border:2px solid #000; padding:12px 10px; font-size:20px; font-weight:900; text-align:right; line-height:1.4;">${i.name}</td>
+                <td style="border:2px solid #000; padding:12px 8px; font-size:20px; font-weight:900;">${i.qty}</td>
+                <td style="border:2px solid #000; padding:12px 8px; font-size:19px; font-weight:bold;">${price.toFixed(2)}</td>
+                <td style="border:2px solid #000; padding:12px 8px; font-size:18px; font-weight:bold;">${(i.discount || 0).toFixed(2)}</td>
+                <td style="border:2px solid #000; padding:12px 8px; font-size:20px; font-weight:900;">${i.netTotal.toFixed(2)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    let totalsBlockHtml = `
+        <div style="margin-top: 16px; border: 2.5px solid #000; border-radius: 8px; padding: 14px 18px; background: #f8fafc; page-break-inside: avoid; break-inside: avoid;">
+    `;
+
+    if (invDiscCash > 0 || invDiscPct > 0) {
+        totalsBlockHtml += `
+            <div style="display:flex; justify-content:space-between; font-size:18px; margin-bottom:6px;">
+                <span>إجمالي الأصناف:</span>
+                <strong>${itemsSubtotal.toFixed(2)} ج.م</strong>
+            </div>
+        `;
+        if (invDiscCash > 0) {
+            totalsBlockHtml += `
+                <div style="display:flex; justify-content:space-between; font-size:18px; margin-bottom:6px; color:#b91c1c;">
+                    <span>خصم إضافي نقدي:</span>
+                    <strong>-${invDiscCash.toFixed(2)} ج.م</strong>
+                </div>
+            `;
+        }
+        if (invDiscPct > 0) {
+            totalsBlockHtml += `
+                <div style="display:flex; justify-content:space-between; font-size:18px; margin-bottom:8px; color:#b91c1c;">
+                    <span>خصم إضافي نسبة (${invDiscPct}%):</span>
+                    <strong>-${invDiscPctValue.toFixed(2)} ج.م</strong>
+                </div>
+            `;
+        }
+        totalsBlockHtml += `<hr style="border:none; border-top:2px solid #000; margin:8px 0;">`;
+    }
+
+    totalsBlockHtml += `
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:24px; font-weight:900;">
+                <span>الإجمالي الصافي النهائي:</span>
+                <span>${finalNetTotal.toFixed(2)} ج.م</span>
+            </div>
+        </div>
+    `;
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `
+        <div style="width:100%; font-family:Tahoma, Arial, sans-serif; color:#000; box-sizing:border-box;">
+            <div style="text-align:center; border-bottom: 2.5px solid #000; padding-bottom: 8px; margin-bottom: 12px;">
+                <h1 style="margin:0; font-size: 26px; font-weight: 900;">${COMPANY_INFO.name}</h1>
+                <p style="margin:4px 0 0 0; font-size: 16px;">إدارة: <strong>${COMPANY_INFO.owner}</strong> | تليفون: <strong>${COMPANY_INFO.phone}</strong></p>
+            </div>
+
+            <div style="text-align:center; margin-bottom:12px;">
+                <h2 style="margin:0 0 6px 0; font-size:22px; text-decoration:underline;">${titleMap[mode]}</h2>
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; font-size:16px; background:#f1f5f9; padding:8px 12px; border:1.5px solid #000; border-radius:6px;">
+                    <span>رقم الفاتورة: <strong>${ledger}</strong></span>
+                    <span>الطرف: <strong>${partyName}</strong></span>
+                    <span>الدفع: <strong>${paymentText}</strong></span>
+                    <span>التاريخ: <strong>${new Date().toLocaleDateString('ar-EG')}</strong></span>
+                </div>
+            </div>
+
+            <table id="invoicePrintTable" style="width:100%; border-collapse:collapse; text-align:center;">
+                <thead>
+                    <tr style="background:#e2e8f0;">
+                        <th style="border:2px solid #000; padding:12px 6px; font-size:18px; width:45px;">م</th>
+                        <th style="border:2px solid #000; padding:12px 10px; font-size:20px;">الصنف</th>
+                        <th style="border:2px solid #000; padding:12px 8px; font-size:19px;">الكمية</th>
+                        <th style="border:2px solid #000; padding:12px 8px; font-size:19px;">السعر</th>
+                        <th style="border:2px solid #000; padding:12px 8px; font-size:18px;">الخصم</th>
+                        <th style="border:2px solid #000; padding:12px 8px; font-size:20px;">الصافي</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+
+            ${totalsBlockHtml}
+        </div>
+    `;
+
+    setTimeout(() => window.print(), 100);
+};
+
+// --- 2. طباعة الباركود: استيكر مباشر لماكينة الباركود الصغيرة (38mm × 25mm) ---
+printProductBarcode = function(code, name, defaultQty) {
+    const cleanCode = String(code || '').trim();
+    const cleanName = String(name || '').trim();
+    if (!cleanCode) return alert('⚠️ لا يوجد كود لهذا الصنف!');
+
+    const copiesInput = prompt(
+        `عدد استيكرات الباركود للصنف (${cleanName}):`,
+        defaultQty > 0 ? defaultQty : 1
+    );
+    if (copiesInput === null) return;
+    const copies = Math.min(500, Math.max(1, parseInt(copiesInput) || 1));
+
+    // مقاس الاستيكر الصغير لماكينة الباركود الحرارية (38mm عرض × 25mm ارتفاع بدون هوامش)
+    setDynamicPageRule(`@page { size: 38mm 25mm; margin: 0 !important; }`);
+
+    let barcodeSvg = generateCode128Svg(cleanCode);
+    barcodeSvg = barcodeSvg.replace('<svg ', '<svg style="width:94%; max-width:94%; height:auto; max-height:11.5mm;" ');
+
+    let stickersHtml = '';
+    for (let i = 0; i < copies; i++) {
+        const pageBreak = (i < copies - 1) ? 'page-break-after:always; break-after:page;' : '';
+        stickersHtml += `
+            <div style="width:38mm; height:25mm; padding:1mm 1.5mm; text-align:center; box-sizing:border-box; display:flex; flex-direction:column; justify-content:center; align-items:center; ${pageBreak} overflow:hidden; font-family:Tahoma, Arial, sans-serif; color:#000;">
+                <div style="font-size:7.5px; font-weight:bold; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.1;">${COMPANY_INFO.name}</div>
+                <div style="font-size:9px; font-weight:bold; width:100%; margin:1px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.1;">${cleanName}</div>
+                <div style="width:100%; display:flex; justify-content:center; align-items:center;">${barcodeSvg}</div>
+                <div style="font-size:10px; font-weight:900; letter-spacing:1.2px; margin-top:1px; line-height:1.1;">${cleanCode}</div>
+            </div>
+        `;
+    }
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `<div style="margin:0; padding:0; direction:rtl;">${stickersHtml}</div>`;
+
+    setTimeout(() => window.print(), 80);
+};
+// --- توسيع أعمدة جدول البنود وارتفاع الصفوف في طباعة الفواتير ---
+printCurrentInvoice = function() {
+    const mode = tabToMode[currentTab];
+    if (!mode) return alert('⚠️ افتح تبويب فاتورة للطباعة!');
+    const items = carts[mode] || [];
+    if (!items.length) return alert('⚠️ الفاتورة فارغة!');
+
+    setDynamicPageRule(`
+        @page { size: A4 portrait; margin: 6mm; }
+        #invoicePrintTable {
+            width: 100% !important;
+            border-collapse: collapse !important;
+            table-layout: fixed !important;
+        }
+        #invoicePrintTable thead { display: table-header-group !important; }
+        #invoicePrintTable tr { page-break-inside: avoid !important; break-inside: avoid !important; }
+    `);
+
+    const titleMap = {
+        sale: 'فاتورة مبيعات',
+        purchase: 'فاتورة مشتريات',
+        saleReturn: 'إشعار مرتجع مبيعات',
+        purchaseReturn: 'إشعار مرتجع مشتريات'
+    };
+    const partyName = document.getElementById(`${mode}Party`).value.trim() || 'نقدي';
+    const ledger = document.getElementById(`${mode}Ledger`).value.trim() || '1';
+    const paySelect = document.getElementById(`${mode}Payment`);
+    const paymentText = paySelect.options[paySelect.selectedIndex].text;
+
+    const { itemsSubtotal, invDiscCash, invDiscPct, invDiscPctValue, finalNetTotal } = getInvoiceDiscountDetails(mode);
+
+    const rowsHtml = items.map((i, idx) => {
+        const price = mode === 'purchase' ? i.buyPrice : i.price;
+        return `
+            <tr>
+                <td style="border:2px solid #000; padding:16px 6px; font-size:19px; font-weight:bold;">${idx + 1}</td>
+                <td style="border:2px solid #000; padding:16px 12px; font-size:21px; font-weight:900; text-align:right; word-wrap:break-word; line-height:1.45;">${i.name}</td>
+                <td style="border:2px solid #000; padding:16px 8px; font-size:21px; font-weight:900;">${i.qty}</td>
+                <td style="border:2px solid #000; padding:16px 8px; font-size:20px; font-weight:bold;">${price.toFixed(2)}</td>
+                <td style="border:2px solid #000; padding:16px 8px; font-size:19px; font-weight:bold;">${(i.discount || 0).toFixed(2)}</td>
+                <td style="border:2px solid #000; padding:16px 8px; font-size:21px; font-weight:900;">${i.netTotal.toFixed(2)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    let totalsBlockHtml = `
+        <div style="margin-top: 18px; border: 2.5px solid #000; border-radius: 8px; padding: 16px 20px; background: #f8fafc; page-break-inside: avoid; break-inside: avoid;">
+    `;
+
+    if (invDiscCash > 0 || invDiscPct > 0) {
+        totalsBlockHtml += `
+            <div style="display:flex; justify-content:space-between; font-size:19px; margin-bottom:8px;">
+                <span>إجمالي الأصناف:</span>
+                <strong>${itemsSubtotal.toFixed(2)} ج.م</strong>
+            </div>
+        `;
+        if (invDiscCash > 0) {
+            totalsBlockHtml += `
+                <div style="display:flex; justify-content:space-between; font-size:19px; margin-bottom:8px; color:#b91c1c;">
+                    <span>خصم إضافي نقدي:</span>
+                    <strong>-${invDiscCash.toFixed(2)} ج.م</strong>
+                </div>
+            `;
+        }
+        if (invDiscPct > 0) {
+            totalsBlockHtml += `
+                <div style="display:flex; justify-content:space-between; font-size:19px; margin-bottom:10px; color:#b91c1c;">
+                    <span>خصم إضافي نسبة (${invDiscPct}%):</span>
+                    <strong>-${invDiscPctValue.toFixed(2)} ج.م</strong>
+                </div>
+            `;
+        }
+        totalsBlockHtml += `<hr style="border:none; border-top:2px solid #000; margin:10px 0;">`;
+    }
+
+    totalsBlockHtml += `
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:25px; font-weight:900;">
+                <span>الإجمالي الصافي النهائي:</span>
+                <span>${finalNetTotal.toFixed(2)} ج.م</span>
+            </div>
+        </div>
+    `;
+
+    let printDiv = document.getElementById('printArea') || Object.assign(document.createElement('div'), { id: 'printArea' });
+    document.body.appendChild(printDiv);
+    printDiv.innerHTML = `
+        <div style="width:100%; font-family:Tahoma, Arial, sans-serif; color:#000; box-sizing:border-box;">
+            <div style="text-align:center; border-bottom: 2.5px solid #000; padding-bottom: 10px; margin-bottom: 14px;">
+                <h1 style="margin:0; font-size: 27px; font-weight: 900;">${COMPANY_INFO.name}</h1>
+                <p style="margin:5px 0 0 0; font-size: 17px;">إدارة: <strong>${COMPANY_INFO.owner}</strong> | تليفون: <strong>${COMPANY_INFO.phone}</strong></p>
+            </div>
+
+            <div style="text-align:center; margin-bottom:14px;">
+                <h2 style="margin:0 0 8px 0; font-size:23px; text-decoration:underline;">${titleMap[mode]}</h2>
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; font-size:17px; background:#f1f5f9; padding:10px 14px; border:1.5px solid #000; border-radius:6px;">
+                    <span>رقم الفاتورة: <strong>${ledger}</strong></span>
+                    <span>الطرف: <strong>${partyName}</strong></span>
+                    <span>الدفع: <strong>${paymentText}</strong></span>
+                    <span>التاريخ: <strong>${new Date().toLocaleDateString('ar-EG')}</strong></span>
+                </div>
+            </div>
+
+            <table id="invoicePrintTable" style="width:100%; border-collapse:collapse; text-align:center; table-layout:fixed;">
+                <colgroup>
+                    <col style="width: 7%;">
+                    <col style="width: 41%;">
+                    <col style="width: 11%;">
+                    <col style="width: 13%;">
+                    <col style="width: 12%;">
+                    <col style="width: 16%;">
+                </colgroup>
+                <thead>
+                    <tr style="background:#e2e8f0;">
+                        <th style="border:2px solid #000; padding:15px 6px; font-size:19px;">م</th>
+                        <th style="border:2px solid #000; padding:15px 12px; font-size:21px;">الصنف</th>
+                        <th style="border:2px solid #000; padding:15px 8px; font-size:20px;">الكمية</th>
+                        <th style="border:2px solid #000; padding:15px 8px; font-size:20px;">السعر</th>
+                        <th style="border:2px solid #000; padding:15px 8px; font-size:19px;">الخصم</th>
+                        <th style="border:2px solid #000; padding:15px 8px; font-size:21px;">الصافي</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+
+            ${totalsBlockHtml}
+        </div>
+    `;
+
+    setTimeout(() => window.print(), 100);
+};
+
+
