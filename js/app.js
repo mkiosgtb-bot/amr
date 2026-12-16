@@ -1,8 +1,8 @@
 // --- بيانات الشركة للطباعة ---
 const COMPANY_INFO = {
-    name: "محل الشرقاوى",
-    owner: "نبيل الشرقاوي",
-    phone: "01110185200 / 01009182214"
+    name: "مكتبه حمدى",
+    owner: "أ/  حمدى",
+    phone: "01028818870 / 01222509502"
 };
 
 let products = JSON.parse(localStorage.getItem('erp_products')) || [];
