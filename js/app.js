@@ -1,8 +1,8 @@
 // --- بيانات الشركة للطباعة ---
 const COMPANY_INFO = {
-    name: "مكتبه حمدى",
-    owner: "أ/  حمدى",
-    phone: "01028818870 / 01222509502"
+    name: "محل الشرقاوى",
+    owner: "نبيل الشرقاوي",
+    phone: "01110185200 / 01009182214"
 };
 
 let products = JSON.parse(localStorage.getItem('erp_products')) || [];
@@ -9366,7 +9366,7 @@ window.generateSingleStickerHtml = function(code, itemName, itemPrice) {
     if (typeof JsBarcode === 'undefined' && !document.getElementById('jsbarcode-cdn-lib')) {
         const s = document.createElement('script');
         s.id = 'jsbarcode-cdn-lib';
-        s.src = 'https://jsdelivr.net';
+       
         s.onload = function() {
             if (typeof updateBarcodePreviewLive === 'function' && document.getElementById('barcodeDesignerModal')?.style.display === 'flex') {
                 updateBarcodePreviewLive();
