@@ -3756,9 +3756,7 @@ function applyCashierLockState() {
         }
     });
 
-    const costEyeBtn = document.getElementById('toggleCostBtn');
-    if (costEyeBtn) costEyeBtn.style.display = isCashierModeActive ? 'none' : '';
-    if (isCashierModeActive && isSaleCostVisible) toggleSaleCost();
+ 
 
     const modeBtn = document.getElementById('btnCashierModeToggle');
     if (modeBtn) {
